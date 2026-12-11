@@ -199,6 +199,21 @@ flowchart LR
 Design notes and the extension points are in
 [docs/architecture.md](docs/architecture.md).
 
+## Bring in what is already in the cloud
+
+Files that live in S3 or Google Drive can be mirrored into the drive and kept
+fresh, so the agent searches them with the same tools:
+
+```bash
+agentdocs sync s3://acme-docs/handbook --to /handbook
+agentdocs sync gdrive://<folder-id> --to /team-drive --delete --every 15
+```
+
+Only new and changed files are downloaded. Google Docs arrive as Markdown,
+Sheets as `.xlsx`, Slides as `.pptx`. `--delete` removes what was deleted at
+the source and never touches files that came from anywhere else. Setup and
+credentials are in [docs/sync.md](docs/sync.md).
+
 ## Start simple, scale later
 
 Everything that grows with your data sits behind three small interfaces, each
@@ -292,8 +307,7 @@ has the same methods over REST.
 
 ## Roadmap
 
-- Sync connectors: mirror a Google Drive, OneDrive, S3 or Notion source into a
-  workspace and keep it fresh
+- More sync sources: OneDrive / SharePoint, Notion, Confluence
 - OAuth for MCP clients that require it
 - OCR for scanned PDFs and images
 - Optional reranker stage after fusion
@@ -301,8 +315,7 @@ has the same methods over REST.
 - File version history
 
 Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
-If agentDocs is useful to you, a star helps other people find it.
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](LICENSE). Copyright 2026 ccomkhj.

@@ -8,9 +8,9 @@ dynamic = ["version"]
 description = "A cloud drive for AI agents: self-hosted file storage with hybrid search (BM25 + vectors + regex) over MCP."
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
-authors = [{ name = "agentDocs contributors" }]
+authors = [{ name = "ccomkhj" }]
 keywords = ["mcp", "agents", "rag", "hybrid-search", "file-storage", "llm", "bm25", "vector-search", "grep"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -44,7 +44,8 @@ dependencies = [
 s3 = ["boto3>=1.34"]
 postgres = ["psycopg[binary,pool]>=3.2", "pgvector>=0.3"]
 fastembed = ["fastembed>=0.4"]
-all = ["agentdocs-server[s3,postgres,fastembed]"]
+gdrive = ["google-auth[requests]>=2.20"]
+all = ["agentdocs-server[s3,postgres,fastembed,gdrive]"]
 
 [project.scripts]
 agentdocs = "agentdocs.cli:main"

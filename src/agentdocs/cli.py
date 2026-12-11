@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 import click
@@ -109,7 +110,9 @@ def main(ctx, data_dir, url, api_key, workspace, embeddings, verbose):  # fmt: s
         format="%(levelname)s %(name)s: %(message)s",
         stream=sys.stderr,
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    if not verbose:
+        for noisy in ("httpx", "botocore", "google"):
+            logging.getLogger(noisy).setLevel(logging.WARNING)
     ctx.obj = _Context(data_dir, url, api_key, workspace, embeddings)
 
 
@@ -236,6 +239,60 @@ def add(obj: _Context, sources, dest, force):  # fmt: skip
     click.echo(f"{added} added, {skipped} unchanged" + (f", {failed} failed" if failed else ""))
     if failed:
         sys.exit(1)
+
+
+@main.command()
+@click.argument("source")
+@click.option(
+    "--to", "dest", default="/", show_default=True, help="Destination directory in the drive."
+)
+@click.option("--delete", is_flag=True, help="Remove mirrored files that are gone at the source.")
+@click.option("--overwrite", is_flag=True, help="Replace existing files this sync did not create.")
+@click.option("--dry-run", is_flag=True, help="Show what would change without changing anything.")
+@click.option("--every", type=float, metavar="MINUTES", help="Keep running, syncing this often.")
+@click.pass_obj
+def sync(obj: _Context, source, dest, delete, overwrite, dry_run, every):  # fmt: skip
+    """Mirror an S3 prefix or a Google Drive folder into the drive.
+
+    \b
+      agentdocs sync s3://bucket/reports --to /reports
+      agentdocs sync gdrive://<folder-id> --to /team-drive --delete
+      agentdocs sync https://drive.google.com/drive/folders/<id> --every 15
+
+    Unchanged files are not downloaded again. Runs next to the data (the same
+    AGENTDOCS_* settings as the server), not through --url.
+    """
+    from .sync import open_source
+    from .sync import sync as run_sync
+
+    if obj.url:
+        raise click.UsageError(
+            "sync writes to the drive's own storage: run it with the server's "
+            "AGENTDOCS_* settings (for Docker: `docker compose exec agentdocs agentdocs sync ...`)"
+        )
+    marks = {"added": "+", "updated": "~", "deleted": "-", "skipped": "?", "failed": "!"}
+
+    def show(kind: str, path: str, detail: str) -> None:
+        click.echo(f"  {marks[kind]} {path}" + (f": {detail}" if detail else ""),
+                   err=kind == "failed")  # fmt: skip
+
+    drive = obj.engine.drive(obj.workspace or "default")
+    src = open_source(source)
+    while True:
+        try:
+            report = run_sync(drive, src, dest, delete=delete, overwrite=overwrite,
+                              dry_run=dry_run, on_event=show)  # fmt: skip
+        except AgentDocsError as e:
+            if not every:
+                raise
+            click.echo(f"sync failed: {e}", err=True)
+        else:
+            click.echo(("would be: " if dry_run else "") + report.summary())
+            if not every and report.failed:
+                sys.exit(1)
+        if not every:
+            return
+        time.sleep(every * 60)
 
 
 @main.command()

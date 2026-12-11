@@ -21,6 +21,11 @@ and set through environment variables (most also exist as CLI flags; run
 | `AGENTDOCS_MIN_SIMILARITY` | `0.15` | Semantic matches below this cosine similarity are never returned. `0` disables the cut-off. |
 | `AGENTDOCS_CORS_ORIGINS` | (unset) | Comma-separated origins allowed to call the API from a browser. The bundled UI needs none. |
 
+Variables read by [`agentdocs sync`](sync.md): `AGENTDOCS_S3_ENDPOINT` and the
+usual AWS credentials for S3 sources; `GOOGLE_APPLICATION_CREDENTIALS` (a
+service-account key file, needs the `gdrive` extra) or `AGENTDOCS_GDRIVE_TOKEN`
+(an OAuth access token) for Google Drive sources.
+
 Client-side variables for the CLI: `AGENTDOCS_URL` (talk to a remote server),
 `AGENTDOCS_API_KEY`, `AGENTDOCS_WORKSPACE`.
 

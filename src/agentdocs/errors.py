@@ -35,3 +35,9 @@ class PermissionDenied(AgentDocsError):
 
 class Unauthorized(AgentDocsError):
     status = 401
+
+
+class SourceError(AgentDocsError):
+    """An external source (S3, Google Drive...) could not be read."""
+
+    status = 502

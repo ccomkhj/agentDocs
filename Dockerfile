@@ -11,7 +11,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install ".[s3,postgres]"
+RUN pip install ".[s3,postgres,gdrive]"
 
 RUN useradd --create-home --uid 10001 agentdocs \
     && mkdir /data && chown agentdocs:agentdocs /data

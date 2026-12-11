@@ -128,6 +128,7 @@ a filter someone can forget. `auth.py` maps a bearer token to a `Principal`
 - **A new index backend:** subclass `Index` and make
   `tests/test_index_contract.py` pass. That suite is the specification; the
   SQLite and PostgreSQL backends both run against it.
-- **A sync connector** (Google Drive, OneDrive, ...): a loop that lists the
-  source and calls `Drive.put` for changed files is enough; `agentdocs add`
-  in `cli.py` is the local-folder version of exactly that.
+- **A sync source** (OneDrive, Notion, ...): subclass `sync.Source` and yield
+  one `RemoteFile` (path, fingerprint, `fetch`) per file; the engine in
+  `sync/__init__.py` does the diffing, uploading and deleting. See
+  [sync.md](sync.md).

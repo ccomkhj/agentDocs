@@ -12,3 +12,5 @@ First release.
 - Backends: SQLite or PostgreSQL (pgvector, pg_trgm); local disk or S3-compatible storage;
   model2vec, fastembed or any OpenAI-compatible embedding endpoint
 - API keys bound to workspaces, optional read-only
+- `agentdocs sync`: mirror an S3 prefix or a Google Drive folder into a workspace,
+  incrementally, with optional deletion of files removed at the source
