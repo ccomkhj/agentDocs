@@ -1,0 +1,21 @@
+# Single-node setup: one container, one volume.
+#
+#   docker compose up -d          -> http://localhost:8321
+#
+# To serve beyond localhost, set an API key:
+#   AGENTDOCS_API_KEY=$(openssl rand -hex 24) docker compose up -d
+services:
+  agentdocs:
+    build: .
+    ports:
+      - "8321:8321"
+    environment:
+      AGENTDOCS_API_KEY: ${AGENTDOCS_API_KEY:-}
+      AGENTDOCS_EMBEDDINGS: ${AGENTDOCS_EMBEDDINGS:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - agentdocs-data:/data
+    restart: unless-stopped
+
+volumes:
+  agentdocs-data:

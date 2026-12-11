@@ -71,7 +71,7 @@ def test_read_only_server_hides_write_tools(corpus):
 
 def test_search_output(corpus):
     text = call(corpus, "search", query="reimbursement")
-    assert text.startswith("1 passages for 'reimbursement' (hybrid search)")
+    assert text.startswith("1 passage for 'reimbursement' (hybrid search)")
     assert "[1] /handbook/payments.md:1-8  (score 1.00, semantic)  § Payments\n# Payments" in text
     assert "money back within 30 days" in text
     assert "No results" in call(corpus, "search", query="zzzqqq", mode="keyword")
@@ -112,7 +112,7 @@ def test_glob_ls_read_output(corpus):
     assert call(corpus, "glob", pattern="**/*.py").startswith("/src/retry_client.py  (")
     assert "No files match" in call(corpus, "glob", pattern="*.zip")
     ls = call(corpus, "ls", path="/handbook").split("\n")
-    assert ls[0].startswith("security/  (1 files, ")
+    assert ls[0].startswith("security/  (1 file, ")
     assert ls[1].startswith("payments.md  (text, ") and "8 lines" in ls[1]
     assert call(corpus.engine.drive("empty"), "ls").startswith("The drive is empty")
     read = call(corpus, "read", path="/handbook/payments.md", offset=3, limit=2)
@@ -259,3 +259,25 @@ def test_http_transport_rejects_missing_or_bad_keys(http_server):
     assert httpx2.post(url, json=body, headers=hdrs).status_code == 401
     bad = httpx2.post(url, json=body, headers={**hdrs, "Authorization": "Bearer nope"})
     assert bad.status_code == 401 and bad.headers["www-authenticate"] == "Bearer"
+
+
+def test_stdio_transport(tmp_path):
+    """`agentdocs mcp` speaks MCP over stdio (how Claude Desktop launches it)."""
+    import os
+    import sys
+
+    from mcp import StdioServerParameters
+
+    env = {**os.environ, "AGENTDOCS_DATA_DIR": str(tmp_path / "data"),
+           "AGENTDOCS_EMBEDDINGS": "hash"}  # fmt: skip
+    for var in ("AGENTDOCS_URL", "AGENTDOCS_API_KEY", "AGENTDOCS_WORKSPACE"):
+        env.pop(var, None)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "agentdocs", "mcp"], env=env)
+    results = call_all(params, [
+        ("write", {"path": "/hello.md", "content": "# Hello\nstdio works\n"}),
+        ("grep", {"pattern": "stdio \\w+"}),
+        ("search", {"query": "hello"}),
+    ])  # fmt: skip
+    assert [is_error for _, is_error in results] == [False, False, False]
+    assert results[1][0] == "/hello.md\n2:stdio works"
+    assert "/hello.md:1-2" in results[2][0]

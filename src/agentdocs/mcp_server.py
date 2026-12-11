@@ -117,7 +117,8 @@ def build_mcp(resolve: Resolver, *, read_only: bool = False) -> MCPServer:
             note = f" ({res.note})" if res.note else ""
             return (f"No results for {query!r}{note}. Try different wording, a broader path, "
                     "or `grep` for an exact string.")  # fmt: skip
-        out = [f"{len(res.hits)} passages for {query!r} ({res.mode} search)"
+        noun = "passage" if len(res.hits) == 1 else "passages"
+        out = [f"{len(res.hits)} {noun} for {query!r} ({res.mode} search)"
                + (f" - note: {res.note}" if res.note else "")]  # fmt: skip
         for i, h in enumerate(res.hits, start=1):
             via = "+".join(
@@ -223,7 +224,8 @@ def build_mcp(resolve: Resolver, *, read_only: bool = False) -> MCPServer:
         out = []
         for e in entries[:1000]:
             if e.is_dir:
-                out.append(f"{e.name}/  ({e.files} files, {_size(e.size)})")
+                plural = "file" if e.files == 1 else "files"
+                out.append(f"{e.name}/  ({e.files} {plural}, {_size(e.size)})")
             else:
                 detail = [e.kind or "file", _size(e.size)]
                 if e.lines is not None:

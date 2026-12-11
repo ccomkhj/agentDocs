@@ -1,0 +1,6 @@
+vendor,category,annual_cost_usd,renewal_date,owner
+Stripe,payments,48000,2026-03-01,team-billing
+PagerDuty,on-call,9600,2025-11-15,team-platform
+Datadog,observability,132000,2026-01-31,team-platform
+Notion,knowledge base,14400,2025-09-30,people-ops
+Figma,design,21600,2026-06-30,design

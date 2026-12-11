@@ -1,0 +1,69 @@
+# Scale-out setup: stateless agentDocs replicas + PostgreSQL (pgvector) + S3 storage (MinIO).
+#
+#   export AGENTDOCS_API_KEY=$(openssl rand -hex 24)
+#   docker compose -f deploy/docker-compose.scale.yml up -d --scale agentdocs=3
+#
+# Put a load balancer in front of the agentdocs replicas (any HTTP balancer works:
+# the app keeps no session state). For production, replace MinIO with your object
+# store and Postgres with a managed instance that has the `vector` and `pg_trgm`
+# extensions.
+services:
+  agentdocs:
+    build: ..
+    ports:
+      - "8321-8329:8321"
+    environment:
+      AGENTDOCS_API_KEY: ${AGENTDOCS_API_KEY:?set AGENTDOCS_API_KEY}
+      AGENTDOCS_DATABASE_URL: postgresql://agentdocs:agentdocs@postgres:5432/agentdocs
+      AGENTDOCS_STORAGE_URL: s3://agentdocs/blobs
+      AGENTDOCS_S3_ENDPOINT: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+      AGENTDOCS_EMBEDDINGS: ${AGENTDOCS_EMBEDDINGS:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - models:/data/models # embedding model cache, shared by replicas
+    depends_on:
+      postgres:
+        condition: service_healthy
+      create-bucket:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: agentdocs
+      POSTGRES_PASSWORD: agentdocs
+      POSTGRES_DB: agentdocs
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentdocs"]
+      interval: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio
+    command: server /data
+    volumes:
+      - blobs:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 20
+
+  create-bucket:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 minioadmin minioadmin &&
+             mc mb --ignore-existing local/agentdocs"
+
+volumes:
+  pgdata:
+  blobs:
+  models:
