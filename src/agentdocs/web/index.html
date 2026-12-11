@@ -1,1 +1,1253 @@
-<!doctype html><title>agentDocs</title><p>UI placeholder
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentDocs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%234f5fdb'/%3E%3Cpath d='M6.5 8h11M6.5 12h7M6.5 16h3.5' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='16.5' cy='15.5' r='2' fill='%23fff'/%3E%3C/svg%3E">
+<script>
+  // Resolve the theme before first paint: a saved choice wins, otherwise follow the OS.
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem('agentdocs.theme'); } catch (e) {}
+    var dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<style>
+/* ---------------------------------------------------------------- tokens */
+:root {
+  --bg: #fafafb; --surface: #ffffff; --subtle: #f4f5f7; --hover: #f1f2f5;
+  --border: #e6e7eb; --border-strong: #d3d5db;
+  --text: #16181d; --text-2: #5a6070; --text-3: #7b8190;
+  --accent: #4f5fdb; --accent-strong: #4150c7; --accent-text: #3d4cc2; --accent-bg: #eef0fd; --mark: #dfe3ff;
+  --danger: #c2362f; --danger-bg: #fdefee; --ok: #1d8a54;
+  --shadow: 0 1px 2px rgba(16, 20, 30, .05);
+  --shadow-lg: 0 16px 40px rgba(16, 20, 30, .16), 0 2px 8px rgba(16, 20, 30, .06);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "SF Mono", SFMono-Regular, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, ui-monospace, monospace;
+  --topbar-h: 57px;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --bg: #0d0e11; --surface: #131519; --subtle: #1a1c22; --hover: #1c1f26;
+  --border: #25282f; --border-strong: #363a44;
+  --text: #e9eaee; --text-2: #a3a8b5; --text-3: #7d8391;
+  --accent: #6c7bf2; --accent-strong: #7f8cf5; --accent-text: #a5aeff; --accent-bg: #1b1f3d; --mark: #2c3368;
+  --danger: #f0736c; --danger-bg: #2c1716; --ok: #4cc38a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3);
+  color-scheme: dark;
+}
+
+/* ------------------------------------------------------------------ base */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13.5px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p { margin: 0; }
+a { color: inherit; text-decoration: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+code, pre, kbd { font-family: var(--mono); }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--mark); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 1px 0; }
+
+/* --------------------------------------------------------------- buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); font-weight: 500; white-space: nowrap; box-shadow: var(--shadow); transition: background .12s, border-color .12s; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+.btn.primary:hover { background: var(--accent-strong); }
+.btn.danger { background: var(--danger); border-color: transparent; color: #fff; }
+[data-theme="dark"] .btn.danger { color: #1a0d0c; }
+.btn.small { height: 26px; padding: 0 9px; border-radius: 6px; font-size: 12.5px; }
+.btn[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-text); }
+.icon-btn { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--text-2); transition: background .12s, color .12s; }
+.icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn.danger:hover { background: var(--danger-bg); color: var(--danger); }
+
+/* --------------------------------------------------------------- top bar */
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; align-items: center; gap: 9px; font-size: 15px; letter-spacing: -.01em; color: var(--text-2); border-radius: 6px; }
+.brand b { color: var(--text); font-weight: 650; }
+.brand svg { width: 24px; height: 24px; }
+.search { display: flex; flex: 1; gap: 8px; max-width: 760px; margin-inline: auto; min-width: 0; }
+.search-field { display: flex; flex: 1; align-items: center; gap: 8px; height: 36px; min-width: 0; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg); color: var(--text-3); transition: border-color .12s, box-shadow .12s; }
+.search-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); background: var(--surface); }
+.search-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 14px; }
+.search-field input::placeholder { color: var(--text-3); }
+.search-field kbd { padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 11px; line-height: 18px; color: var(--text-3); }
+.search-field input:not(:placeholder-shown) ~ kbd, .search-field:focus-within kbd { display: none; }
+.seg { display: flex; flex: none; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--subtle); }
+.seg button { height: 30px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font-size: 12.5px; font-weight: 500; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow), 0 0 0 1px var(--border); }
+.top-actions { display: flex; align-items: center; gap: 6px; }
+.stats { margin-right: 6px; color: var(--text-2); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.pill.accent { border-color: transparent; background: var(--accent-bg); color: var(--accent-text); }
+.pill.danger { border-color: transparent; background: var(--danger-bg); color: var(--danger); }
+#busy { position: fixed; inset: 0 0 auto; z-index: 30; height: 2px; background: var(--accent); opacity: 0; transform-origin: left; pointer-events: none; }
+body.busy #busy { opacity: 1; transition: opacity .1s .25s; animation: busy 1.1s ease-in-out infinite; }
+@keyframes busy { 0% { transform: scaleX(.05); } 60% { transform: scaleX(.8); } 100% { transform: scaleX(1); opacity: 0; } }
+body.signed-out :is(.search, .stats, #connect-btn, #view) { display: none; }
+
+/* ----------------------------------------------------------- page layout */
+#view { max-width: 1128px; margin: 0 auto; padding: 22px 24px 96px; outline: 0; }
+.view-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-bottom: 14px; flex-wrap: wrap; }
+.head-actions { display: flex; gap: 8px; }
+.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-width: 0; margin: 0 0 0 -6px; padding: 0; list-style: none; font-size: 14px; }
+.crumbs li { display: flex; align-items: center; gap: 2px; min-width: 0; color: var(--text-3); }
+.crumbs a, .crumbs span { max-width: 28ch; padding: 2px 6px; border-radius: 6px; color: var(--text-2); }
+.crumbs a:hover { background: var(--hover); color: var(--text); }
+.crumbs [aria-current] { color: var(--text); font-weight: 600; }
+.crumbs .i { width: 14px; height: 14px; }
+.panel { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
+.foot-note { margin-top: 10px; padding: 0 2px; color: var(--text-3); font-size: 12.5px; }
+
+/* ------------------------------------------------------------ file table */
+.files { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.files th { height: 36px; padding: 0 12px; border-bottom: 1px solid var(--border); color: var(--text-2); font-size: 12px; font-weight: 500; text-align: left; }
+.files td { height: 42px; padding: 0 12px; border-bottom: 1px solid var(--border); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.files tr:last-child td { border-bottom: 0; }
+.files tbody tr { cursor: pointer; }
+.files tbody tr:hover, .files tbody tr:focus-within { background: var(--hover); }
+.files :is(th, td):first-child { padding-left: 16px; }
+.files .c-kind { width: 132px; }
+.files .c-num { width: 92px; text-align: right; font-variant-numeric: tabular-nums; }
+.files .c-time { width: 128px; padding-left: 24px; }
+.files .c-actions { width: 116px; padding-right: 10px; text-align: right; }
+.name-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.name-cell a { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text); font-weight: 500; border-radius: 4px; }
+.name-cell a:hover .trunc { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.name-cell .i { color: var(--text-3); }
+.name-cell .i.folder { color: var(--accent); fill: var(--accent-bg); }
+.name-cell small { flex: none; color: var(--text-3); font-size: 12px; }
+.row-actions { display: inline-flex; gap: 2px; opacity: 0; transition: opacity .1s; }
+tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
+@media (hover: none) { .row-actions { opacity: 1; } }
+
+/* ---------------------------------------------------------- empty states */
+.state { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 56px 24px; text-align: center; }
+.state > .i { width: 28px; height: 28px; margin-bottom: 8px; color: var(--text-3); stroke-width: 1.4; }
+.state h2 { font-size: 16px; font-weight: 600; }
+.state p { max-width: 460px; color: var(--text-2); }
+.state .btn, .state .snippet { margin-top: 14px; }
+.state .snippet { width: min(560px, 100%); text-align: left; }
+.state img { max-width: 100%; max-height: 420px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; }
+.dashed { border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface); }
+.inline-error { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid transparent; border-radius: 10px; background: var(--danger-bg); color: var(--danger); }
+.inline-error .i { margin-top: 2px; }
+.note { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); color: var(--text-2); font-size: 13px; }
+
+/* -------------------------------------------------------- search results */
+.summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.summary h1 { font-size: 14px; font-weight: 400; color: var(--text-2); overflow-wrap: anywhere; }
+.summary h1 strong { color: var(--text); font-weight: 600; }
+.chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 2px 0 9px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 12.5px; }
+.chip code { color: var(--text); font-size: 12px; }
+.chip button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); }
+.chip button:hover { background: var(--hover); color: var(--text); }
+.chip .i { width: 12px; height: 12px; }
+.result { margin-bottom: 10px; padding: 13px 16px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); cursor: pointer; transition: border-color .12s; }
+.result:hover { border-color: var(--border-strong); }
+.result-head { display: flex; align-items: center; gap: 12px; }
+.result-path { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border-radius: 4px; font-size: 13.5px; }
+.result-path .i { color: var(--text-3); }
+.result-path .dir { color: var(--text-2); flex: 0 1 auto; }
+.result-path .base { font-weight: 600; margin-left: -8px; flex: 0 1 auto; }
+.result-path .lines { flex: none; margin-left: -2px; color: var(--text-3); font: 12px var(--mono); }
+.result-path:hover .base { color: var(--accent-text); }
+.result-meta { display: flex; align-items: center; gap: 6px; flex: none; }
+.score { display: flex; align-items: center; gap: 7px; margin-left: 6px; color: var(--text-2); font: 12px var(--mono); }
+.score i { display: block; width: 44px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.score i b { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.trail { margin-top: 3px; padding-left: 24px; color: var(--text-2); font-size: 12.5px; }
+.passage { position: relative; margin: 10px 0 0; padding: 10px 12px; border-radius: 7px; background: var(--subtle); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: calc(8 * 1.6em + 20px); overflow: hidden; }
+.passage.clamped::after { content: ""; position: absolute; inset: auto 0 0; height: 2.4em; background: linear-gradient(transparent, var(--subtle)); }
+.passage.open { max-height: none; }
+.passage.open::after { display: none; }
+.more { margin-top: 6px; padding: 2px 0; border: 0; background: none; color: var(--accent-text); font-size: 12.5px; font-weight: 500; }
+.more:hover { text-decoration: underline; }
+.dim { color: var(--text-3); }
+
+/* regex (ripgrep-style) results */
+.grep-file { margin-bottom: 10px; }
+.grep-head { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--border); }
+.grep-head .result-path { flex: 0 1 auto; }
+.grep-row { display: flex; font: 12.5px/1.7 var(--mono); }
+.grep-row:hover { background: var(--hover); }
+.grep-row .ln { flex: none; width: 56px; padding-right: 12px; text-align: right; color: var(--accent-text); user-select: none; }
+.grep-row .lt { flex: 1; min-width: 0; padding-right: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.grep-row.ctx, .grep-row.ctx .ln { color: var(--text-3); }
+.grep-gap { height: 1px; margin: 4px 0 4px 56px; background: var(--border); }
+.grep-body { padding: 6px 0; }
+
+/* ----------------------------------------------------------- file viewer */
+.file-title { position: sticky; top: var(--topbar-h); z-index: 5; display: flex; align-items: center; gap: 12px; margin: -6px -8px 4px; padding: 10px 8px 12px; background: var(--bg); }
+.file-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text-2); }
+.file-icon .i { width: 18px; height: 18px; }
+.file-meta { flex: 1; min-width: 0; }
+.file-meta h1 { font-size: 16px; font-weight: 600; line-height: 1.3; }
+.file-meta p { color: var(--text-2); font-size: 12.5px; }
+.code { padding: 10px 0; font: 12.5px/1.7 var(--mono); }
+.line { display: flex; min-height: 1.7em; scroll-margin-top: calc(var(--topbar-h) + 130px); }
+.line .ln { flex: none; width: calc(var(--digits, 3) * 1ch + 34px); padding-right: 16px; text-align: right; color: var(--text-3); user-select: none; }
+.line .ln:hover { color: var(--accent-text); }
+.line .lt { flex: 1; min-width: 0; padding-right: 16px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.line.hl { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
+.line.hl .ln { color: var(--accent-text); }
+.code-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 6px 16px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 12.5px; }
+
+/* ------------------------------------------------- dialogs and snippets */
+dialog { width: min(620px, calc(100vw - 28px)); max-height: calc(100vh - 28px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg); }
+dialog::backdrop { background: rgba(12, 14, 20, .5); }
+#modal { width: min(440px, calc(100vw - 28px)); }
+.dlg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 0; }
+.dlg-head h2 { font-size: 16px; font-weight: 600; }
+.dlg-head p { margin-top: 2px; color: var(--text-2); }
+.dlg-body { display: grid; gap: 14px; padding: 16px 20px 20px; }
+.dlg-body p { color: var(--text-2); overflow-wrap: anywhere; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.field { display: grid; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--text-2); }
+.field input { height: 34px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); font-size: 13.5px; font-weight: 400; color: var(--text); }
+.field input:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.form-error { color: var(--danger); font-size: 12.5px; }
+.snippet { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.snippet header { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); background: var(--subtle); color: var(--text-2); font-size: 12.5px; font-weight: 500; }
+.snippet pre { margin: 0; padding: 11px 12px; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--text-2); font-size: 12.5px; }
+.tools code { padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--subtle); color: var(--text); font-size: 12px; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; }
+.check input { accent-color: var(--accent); margin: 0; }
+.server-meta { padding-top: 12px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; }
+
+/* --------------------------------------------------------------- sign in */
+#signin { display: grid; place-items: center; min-height: calc(100vh - 57px); padding: 24px; }
+.signin-card { display: grid; gap: 14px; width: min(360px, 100%); padding: 26px 24px 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); }
+.signin-card svg { width: 32px; height: 32px; }
+.signin-card h1 { font-size: 17px; font-weight: 600; }
+.signin-card p { margin-top: -10px; color: var(--text-2); }
+
+/* ------------------------------------------- uploads, drop zone, toasts */
+#uploads { position: fixed; right: 16px; bottom: 16px; z-index: 25; display: flex; flex-direction: column; width: min(340px, calc(100vw - 32px)); max-height: min(360px, 60vh); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-lg); overflow: hidden; }
+#uploads header { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--border); font-weight: 600; }
+#uploads ul { margin: 0; padding: 4px 0; list-style: none; overflow-y: auto; }
+#uploads li { position: relative; display: grid; grid-template-columns: 16px 1fr auto; align-items: center; gap: 2px 9px; padding: 6px 14px; font-size: 12.5px; }
+#uploads li > span:last-of-type { color: var(--text-3); font-size: 12px; }
+#uploads li.done .i { color: var(--ok); }
+#uploads li.error .i, #uploads li em { color: var(--danger); }
+#uploads li em { grid-column: 2 / -1; font-style: normal; font-size: 12px; overflow-wrap: anywhere; }
+#uploads li .bar { position: absolute; inset: auto 14px 1px 39px; height: 2px; border-radius: 1px; background: var(--border); overflow: hidden; }
+#uploads li .bar b { display: block; width: 0; height: 100%; background: var(--accent); transition: width .15s; }
+.spin { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#drop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 14px; background: color-mix(in srgb, var(--bg) 82%, transparent); pointer-events: none; }
+#drop div { display: grid; place-items: center; align-content: center; gap: 8px; width: 100%; height: 100%; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-bg) 55%, transparent); color: var(--accent-text); font-size: 15px; font-weight: 600; }
+#drop .i { width: 28px; height: 28px; }
+#toast { position: fixed; left: 50%; bottom: 24px; z-index: 50; max-width: calc(100vw - 32px); padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; box-shadow: var(--shadow-lg); opacity: 0; transform: translate(-50%, 6px); transition: opacity .15s, transform .15s; pointer-events: none; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.error { background: var(--danger); color: #fff; }
+
+/* Monospace text never uses ligatures ("--" must not render as a dash). Placed after all `font` shorthands. */
+code, pre, kbd, .code, .grep-row, .lines, .score { font-variant-ligatures: none; }
+
+/* ------------------------------------------------------------ responsive */
+@media (max-width: 1180px) { .stats { display: none; } }
+@media (max-width: 900px) {
+  :root { --topbar-h: 0px; }
+  .topbar { position: static; flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; }
+  .top-actions { margin-left: auto; }
+  .search { order: 3; flex-basis: 100%; max-width: none; }
+  #view { padding: 16px 14px 96px; }
+  .files .c-kind { display: none; }
+}
+@media (max-width: 640px) {
+  .search { flex-wrap: wrap; }
+  .search-field { flex-basis: 100%; }
+  .seg { flex: 1; }
+  .seg button { flex: 1; padding: 0 4px; }
+  .files .c-time, .files .c-lines { display: none; }
+  .files .c-num { width: 74px; }
+  .files .c-actions { width: 104px; padding-right: 4px; }
+  .result-head { flex-wrap: wrap; gap: 6px 12px; }
+  .result-path { flex-basis: 100%; }
+  .score { margin-left: auto; }
+  .file-title { flex-wrap: wrap; }
+  .file-title .btn span { display: none; }
+  .line .ln { width: calc(var(--digits, 3) * 1ch + 20px); padding-right: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<!-- Icon sprite: 24px stroke icons referenced with <use href="#i-name">. -->
+<svg hidden xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-logo" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="var(--accent)" stroke="none"/><path d="M6.5 8h11M6.5 12h7M6.5 16h3.5" stroke="#fff" stroke-width="2"/><circle cx="16.5" cy="15.5" r="2" fill="#fff" stroke="none"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M8 13h8M8 17h6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 12.5 8 15l2 2.5M14 12.5l2 2.5-2 2.5"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 9v12"/></symbol>
+  <symbol id="i-slides" viewBox="0 0 24 24"><path d="M2 3h20M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3M7 21l5-5 5 5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
+</svg>
+
+<div id="busy"></div>
+
+<header class="topbar">
+  <a class="brand" href="#/" aria-label="agentDocs home">
+    <svg aria-hidden="true"><use href="#i-logo"/></svg><span>agent<b>Docs</b></span>
+  </a>
+  <form class="search" id="search-form" role="search">
+    <label class="search-field">
+      <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <span class="sr-only">Search files</span>
+      <input id="q" type="text" enterkeyhint="search" placeholder="Search everything in your drive" autocomplete="off" spellcheck="false">
+      <kbd>/</kbd>
+    </label>
+    <div class="seg" id="modes" role="group" aria-label="Search mode">
+      <button type="button" data-mode="hybrid" title="Keywords and meaning combined">Hybrid</button>
+      <button type="button" data-mode="keyword" title="Exact words (BM25)">Keyword</button>
+      <button type="button" data-mode="semantic" title="Meaning (vector search)">Semantic</button>
+      <button type="button" data-mode="regex" title="Regular expression over every line">Regex</button>
+    </div>
+  </form>
+  <div class="top-actions">
+    <span class="stats" id="stats"></span>
+    <button class="icon-btn" id="theme-btn" type="button" aria-label="Switch theme" title="Switch theme"></button>
+    <button class="icon-btn" id="signout-btn" type="button" aria-label="Sign out" title="Sign out" hidden><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg></button>
+    <button class="btn primary" id="connect-btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Connect an agent</span></button>
+  </div>
+</header>
+
+<main id="view" tabindex="-1"></main>
+
+<section id="signin" hidden>
+  <form class="signin-card" id="signin-form">
+    <svg aria-hidden="true"><use href="#i-logo"/></svg>
+    <h1>Sign in to agentDocs</h1>
+    <p>This server requires an API key. It is stored only in this browser.</p>
+    <label class="field">API key
+      <input id="key-input" type="password" autocomplete="current-password" spellcheck="false" required>
+    </label>
+    <div class="form-error" id="signin-error" role="alert" hidden></div>
+    <button class="btn primary" type="submit">Sign in</button>
+  </form>
+</section>
+
+<aside id="uploads" aria-label="Uploads" hidden></aside>
+<div id="drop" hidden><div><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg><span id="drop-label"></span></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="connect" aria-labelledby="connect-title">
+  <div class="dlg-head">
+    <div><h2 id="connect-title">Connect an agent</h2><p>Any MCP client can use this drive over Streamable HTTP.</p></div>
+    <button class="icon-btn" type="button" aria-label="Close" data-close><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+  </div>
+  <div class="dlg-body" id="connect-body"></div>
+</dialog>
+
+<dialog id="modal" aria-labelledby="modal-title">
+  <form method="dialog" id="modal-form">
+    <div class="dlg-head"><h2 id="modal-title"></h2></div>
+    <div class="dlg-body" id="modal-body"></div>
+  </form>
+</dialog>
+
+<input type="file" id="file-input" multiple hidden>
+<input type="file" id="dir-input" webkitdirectory hidden>
+
+<script>
+'use strict';
+/* ====================================================================
+   agentDocs web UI. Vanilla JS, no dependencies, one file.
+   Everything that comes from the server (names, text, search results) is
+   untrusted: it only ever reaches the DOM through textContent via h().
+   ==================================================================== */
+
+/* ------------------------------------------------------------ helpers */
+const $ = (sel, root = document) => root.querySelector(sel);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const store = {
+  get(k) { try { return localStorage.getItem('agentdocs.' + k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem('agentdocs.' + k) : localStorage.setItem('agentdocs.' + k, v); } catch {} },
+};
+
+const clean = kids => kids.flat(3).filter(k => k != null && k !== false);   // lets callers write `cond && node`
+/** h('a', {class: 'x', href, onclick}, ...children): build DOM; strings become text nodes. */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...clean(kids));
+  return el;
+}
+function icon(name, cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg'), use = document.createElementNS(SVG_NS, 'use');
+  svg.setAttribute('class', cls ? 'i ' + cls : 'i');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
+}
+/** Replace an element's children (same child rules as h()). */
+function fill(el, ...kids) {
+  el.replaceChildren(...clean(kids));
+  return el;
+}
+const iconBtn = (name, label, onclick, cls = '') =>
+  h('button', {class: 'icon-btn ' + cls, type: 'button', 'aria-label': label, title: label, onclick}, icon(name));
+
+const num = n => Number(n).toLocaleString('en-US');
+const plural = (n, word, many = word + 's') => `${num(n)} ${n === 1 ? word : many}`;
+function fmtBytes(n) {
+  if (n < 1000) return n + ' B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1000 && i < units.length - 1);
+  return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + units[i];
+}
+function relTime(epoch) {
+  const s = Date.now() / 1000 - epoch, d = new Date(epoch * 1000);
+  if (s < 45) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  if (s < 86400) return plural(Math.round(s / 3600), 'hour') + ' ago';
+  if (s < 86400 * 2) return 'yesterday';
+  if (s < 86400 * 30) return Math.round(s / 86400) + ' days ago';
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric'});
+}
+const fullTime = epoch => new Date(epoch * 1000).toLocaleString();
+function debounce(fn, ms) {
+  let t;
+  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+// Paths are absolute ("/a/b.md"); directories carry no trailing slash except the root.
+const parentOf = p => p.replace(/\/[^/]*$/, '') || '/';
+const baseName = p => p.split('/').pop();
+const joinPath = (dir, name) => (dir + '/' + name).replace(/\/+/g, '/');
+const encPath = p => p.split('/').map(encodeURIComponent).join('/');
+const fileUrl = p => '/v1/files' + encPath(p);
+const extOf = name => (/\.([a-z0-9]+)$/i.exec(name) || ['', ''])[1].toLowerCase();
+
+const EXT_LABEL = {md: 'Markdown', txt: 'Text', py: 'Python', js: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript',
+  jsx: 'JavaScript', json: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', csv: 'CSV', tsv: 'TSV', sql: 'SQL',
+  sh: 'Shell', go: 'Go', rs: 'Rust', java: 'Java', c: 'C', cpp: 'C++', rb: 'Ruby', css: 'CSS', xml: 'XML', log: 'Log',
+  pdf: 'PDF', docx: 'Word', pptx: 'PowerPoint', xlsx: 'Excel', html: 'HTML', htm: 'HTML', svg: 'SVG',
+  png: 'Image', jpg: 'Image', jpeg: 'Image', gif: 'Image', webp: 'Image', zip: 'Archive'};
+const CODE_EXT = /^(py|js|ts|tsx|jsx|json|ya?ml|toml|sql|sh|go|rs|java|c|cpp|h|rb|css|xml|html?)$/;
+const IMAGE_EXT = /^(png|jpe?g|gif|webp|svg|bmp|ico)$/;
+/** Human label for the Kind column, from the extension first and the server's `kind` second. */
+function kindLabel(f) {
+  const ext = extOf(f.name || f.path);
+  return EXT_LABEL[ext] || (ext ? ext.toUpperCase() : f.kind === 'binary' ? 'Binary' : 'Text');
+}
+function iconFor(f) {
+  if (f.type === 'dir') return 'folder';
+  const ext = extOf(f.name || f.path);
+  if (f.kind === 'xlsx' || ext === 'csv' || ext === 'tsv') return 'table';
+  if (f.kind === 'pptx') return 'slides';
+  if (IMAGE_EXT.test(ext)) return 'image';
+  if (CODE_EXT.test(ext)) return 'code';
+  return f.kind === 'binary' ? 'file' : 'doc';
+}
+
+let toastTimer;
+function toast(message, isError) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.className = 'show' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, isError ? 5000 : 1800);
+}
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch { // clipboard API needs a secure context; fall back for plain-http deployments
+    const ta = h('textarea', {style: 'position:fixed;opacity:0'});
+    ta.value = text;
+    (document.querySelector('dialog[open]') || document.body).append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('Copied to clipboard');
+}
+
+/* ---------------------------------------------------------------- api */
+const state = {
+  info: null,                         // GET /v1/info, null until signed in
+  key: store.get('key') || '',        // API key (only when the server requires one)
+  mode: store.get('mode') || 'hybrid',
+  route: {view: 'dir', path: '/'},
+  dir: '/',                           // directory uploads go to and searches are scoped to
+};
+const canWrite = () => !!state.info && !state.info.read_only;
+let inFlight = 0;
+
+/** JSON request helper. Rejects with an Error carrying `.status` and `.type` from the API. */
+async function api(url, opts = {}) {
+  const headers = {};
+  if (state.key) headers.Authorization = 'Bearer ' + state.key;
+  if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+  document.body.classList.toggle('busy', ++inFlight > 0);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: opts.method || (opts.body !== undefined ? 'POST' : 'GET'), headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw Object.assign(new Error('Cannot reach the server. Is it still running?'), {status: 0, type: 'Network'});
+  } finally {
+    document.body.classList.toggle('busy', --inFlight > 0);
+  }
+  if (res.ok) return opts.blob ? res.blob() : res.json();
+  let err = {};
+  try { err = (await res.json()).error || {}; } catch {}
+  if (res.status === 401 && !opts.quiet) showSignIn(state.key ? 'Your API key is no longer valid.' : '');
+  throw Object.assign(new Error(err.message || res.statusText || 'Request failed'), {status: res.status, type: err.type});
+}
+const q = params => new URLSearchParams(params).toString();
+
+async function refreshInfo() {
+  try { state.info = await api('/v1/info'); } catch { return; }
+  const {files, chunks, pending, failed, read_only: ro, bytes} = state.info;
+  fill($('#stats'),
+    h('span', {text: `${plural(files, 'file')} · ${plural(chunks, 'chunk')}`, title: fmtBytes(bytes) + ' stored'}),
+    pending > 0 && h('span', {class: 'pill accent', style: 'margin-left:8px', text: `${num(pending)} indexing`}),
+    failed > 0 && h('span', {class: 'pill danger', style: 'margin-left:8px', text: `${num(failed)} failed`}),
+    ro && h('span', {class: 'pill', style: 'margin-left:8px', text: 'Read-only'}));
+  clearTimeout(refreshInfo.timer);
+  if (pending > 0) refreshInfo.timer = setTimeout(() => { refreshInfo(); if (state.route.view === 'dir') render(); }, 2500);
+}
+
+/* -------------------------------------------------------------- theme */
+function applyTheme(theme, persist) {
+  document.documentElement.dataset.theme = theme;
+  if (persist) store.set('theme', theme);
+  $('#theme-btn').replaceChildren(icon(theme === 'dark' ? 'sun' : 'moon'));
+}
+$('#theme-btn').addEventListener('click', () =>
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+  if (!store.get('theme')) applyTheme(e.matches ? 'dark' : 'light');
+});
+applyTheme(document.documentElement.dataset.theme);
+
+/* ------------------------------------------------------------ routing
+   #/dir/                         directory listing (trailing slash)
+   #/dir/file.md?L=10-20          file viewer, optional highlighted line range
+   #search?q=..&mode=..&path=/x   search results (mode: hybrid|keyword|semantic|regex) */
+const MODES = ['hybrid', 'keyword', 'semantic', 'regex'];
+function parseRoute() {
+  const raw = location.hash.slice(1), cut = raw.indexOf('?');
+  const head = cut < 0 ? raw : raw.slice(0, cut), params = new URLSearchParams(cut < 0 ? '' : raw.slice(cut + 1));
+  if (head === 'search') {
+    const mode = MODES.includes(params.get('mode')) ? params.get('mode') : 'hybrid';
+    return {view: 'search', q: params.get('q') || '', mode, path: params.get('path') || '/', matchCase: params.get('case') === '1'};
+  }
+  let path = '/';
+  try { path = decodeURIComponent(head || '/'); } catch {}
+  if (!path.startsWith('/')) path = '/' + path;
+  if (path.endsWith('/')) return {view: 'dir', path: path.replace(/\/+$/, '') || '/'};
+  const m = /^(\d+)(?:-(\d+))?$/.exec(params.get('L') || '');
+  return {view: 'file', path, range: m ? [+m[1], Math.max(+m[1], +(m[2] || m[1]))] : null};
+}
+const dirHash = p => '#' + encPath(p === '/' ? '/' : p + '/');
+const fileHash = (p, range) =>
+  '#' + encPath(p) + (range && range[0] ? `?L=${range[0]}${range[1] > range[0] ? '-' + range[1] : ''}` : '');
+function searchHash(query, mode, path, matchCase) {
+  const params = {q: query, mode};
+  if (path && path !== '/') params.path = path;
+  if (matchCase) params.case = '1';
+  return '#search?' + q(params);
+}
+
+const view = $('#view');
+let renderSeq = 0, shownHash = null, inAppNavs = 0;
+/** Swap the main view. Scroll resets only when the route changed, not on in-place refreshes. */
+function setView(...nodes) {
+  fill(view, nodes);
+  if (shownHash !== location.hash) window.scrollTo(0, 0);
+  shownHash = location.hash;
+}
+async function render() {
+  if (!state.info) return;
+  const route = state.route = parseRoute(), seq = ++renderSeq;
+  const stale = () => seq !== renderSeq;
+  state.dir = route.view === 'file' ? parentOf(route.path) : route.path;
+  if (route.view === 'search') state.mode = route.mode;
+  syncSearchBox();
+  try {
+    await ({dir: renderDir, file: renderFile, search: renderSearch})[route.view](route, stale);
+  } catch (e) {
+    if (!stale() && e.status !== 401) setView(crumbsHead(state.dir), errorBox(e.message));
+  }
+}
+window.addEventListener('hashchange', () => { inAppNavs++; clearTimeout(typingTimer); render(); });
+
+function breadcrumb(path) {
+  const parts = path.split('/').filter(Boolean);
+  const items = [{name: 'Drive', path: '/'}, ...parts.map((name, i) => ({name, path: '/' + parts.slice(0, i + 1).join('/')}))];
+  return h('nav', {'aria-label': 'Breadcrumb'}, h('ol', {class: 'crumbs'}, items.map((it, i) => {
+    const last = i === items.length - 1;
+    return h('li', {}, i > 0 && icon('chevron'), last
+      ? h('span', {class: 'trunc', 'aria-current': 'page', text: it.name, title: it.name})
+      : h('a', {class: 'trunc', href: dirHash(it.path), text: it.name, title: it.name}));
+  })));
+}
+const crumbsHead = (path, ...actions) => h('div', {class: 'view-head'}, breadcrumb(path), ...actions);
+const errorBox = message => h('div', {class: 'inline-error', role: 'alert'}, icon('alert'), h('span', {text: message}));
+const stateBlock = (iconName, title, text, ...extra) =>
+  h('div', {class: 'state'}, icon(iconName), h('h2', {text: title}), text && h('p', {text}), ...extra);
+
+/* ------------------------------------------------------- file browser */
+async function renderDir(route, stale) {
+  let data = null;
+  try {
+    data = await api('/v1/ls?' + q({path: route.path}));
+  } catch (e) {
+    if (e.status !== 404) throw e;
+  }
+  if (stale()) return;
+  const actions = canWrite() && h('div', {class: 'head-actions'},
+    h('button', {class: 'btn', type: 'button', onclick: () => $('#dir-input').click()}, icon('folder'), 'Upload folder'),
+    h('button', {class: 'btn', type: 'button', onclick: () => $('#file-input').click()}, icon('upload'), 'Upload'));
+  const head = crumbsHead(route.path, actions);
+  if (!data) {
+    return setView(head, h('div', {class: 'panel'}, stateBlock('folder', 'Folder not found', `Nothing is stored under ${route.path}.`,
+      h('a', {class: 'btn', href: '#/', text: 'Back to Drive'}))));
+  }
+  if (!data.entries.length) return setView(head, emptyDrive());
+  const table = h('table', {class: 'files'},
+    h('thead', {}, h('tr', {},
+      h('th', {text: 'Name'}), h('th', {class: 'c-kind', text: 'Kind'}), h('th', {class: 'c-num c-lines', text: 'Lines'}),
+      h('th', {class: 'c-num', text: 'Size'}), h('th', {class: 'c-time', text: 'Modified'}),
+      h('th', {class: 'c-actions'}, h('span', {class: 'sr-only', text: 'Actions'})))),
+    h('tbody', {}, data.entries.map(entryRow)));
+  const dirs = data.entries.filter(e => e.type === 'dir').length, files = data.entries.length - dirs;
+  const total = data.entries.reduce((n, e) => n + (e.size || 0), 0);
+  const summary = [dirs && plural(dirs, 'folder'), files && plural(files, 'file')].filter(Boolean).join(', ');
+  setView(head, h('div', {class: 'panel'}, table), h('p', {class: 'foot-note', text: `${summary} · ${fmtBytes(total)}`}));
+}
+
+function entryRow(e) {
+  const isDir = e.type === 'dir', href = isDir ? dirHash(e.path) : fileHash(e.path);
+  const actions = h('span', {class: 'row-actions'},
+    !isDir && iconBtn('download', `Download ${e.name}`, () => download(e.path)),
+    canWrite() && iconBtn('edit', `Rename or move ${e.name}`, () => renameEntry(e)),
+    canWrite() && iconBtn('trash', `Delete ${e.name}`, () => deleteEntry(e), 'danger'));
+  return h('tr', {onclick: ev => { if (!ev.target.closest('a, button')) location.hash = href; }},
+    h('td', {}, h('div', {class: 'name-cell'},
+      h('a', {href, title: e.name}, icon(iconFor(e), isDir && 'folder'), h('span', {class: 'trunc', text: e.name})),
+      isDir && h('small', {text: plural(e.files, 'file')}),
+      e.status && h('span', {class: 'pill ' + (e.status === 'failed' ? 'danger' : 'accent'), text: e.status === 'failed' ? 'No text' : 'Indexing'}))),
+    h('td', {class: 'c-kind', text: isDir ? 'Folder' : kindLabel(e)}),
+    h('td', {class: 'c-num c-lines', text: e.lines != null ? num(e.lines) : '—'}),
+    h('td', {class: 'c-num', text: fmtBytes(e.size)}),
+    h('td', {class: 'c-time', text: relTime(e.updated_at), title: fullTime(e.updated_at)}),
+    h('td', {class: 'c-actions'}, actions));
+}
+
+function emptyDrive() {
+  return h('div', {class: 'dashed'}, stateBlock('upload', 'Your drive is empty',
+    canWrite() ? 'Drag files or folders anywhere onto this page, or use Upload. PDFs, Office documents and code are converted to text and indexed for search.'
+      : 'This drive is read-only and has no files yet.',
+    snippet('Then connect an agent', claudeCommand('YOUR_API_KEY'))));
+}
+
+async function download(path) {
+  try {
+    const url = URL.createObjectURL(await api(fileUrl(path), {blob: true}));
+    const a = h('a', {href: url, download: baseName(path)});
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  } catch (e) {
+    if (e.status !== 401) toast(e.message, true);
+  }
+}
+async function renameEntry(e) {
+  let dest = await askModal({title: `Rename or move “${e.name}”`, label: 'New path', value: e.path, confirm: 'Move'});
+  if (!dest || dest === e.path) return;
+  if (dest.endsWith('/')) dest += e.name;            // "into this folder"
+  if (!dest.startsWith('/')) dest = joinPath(parentOf(e.path), dest);
+  await mutate(() => api('/v1/move', {body: {source: e.path, destination: dest}}), `Moved to ${dest}`);
+}
+async function deleteEntry(e) {
+  const isDir = e.type === 'dir';
+  const ok = await askModal({
+    title: `Delete “${e.name}”?`, confirm: 'Delete', danger: true,
+    message: isDir ? `The folder and its ${plural(e.files, 'file')} will be permanently deleted for every agent using this drive.`
+      : 'The file will be permanently deleted for every agent using this drive.',
+  });
+  if (ok) await mutate(() => api(fileUrl(e.path) + (isDir ? '?recursive=true' : ''), {method: 'DELETE'}), `Deleted ${e.name}`);
+}
+/** Run a write, then refresh. If the current folder vanished (its last file went), go up. */
+async function mutate(action, doneMessage) {
+  try {
+    await action();
+    toast(doneMessage);
+  } catch (e) {
+    if (e.status !== 401) toast(e.message, true);
+  }
+  refreshInfo();
+  if (state.route.view !== 'dir') return;
+  let dir = state.route.path;
+  while (dir !== '/' && !(await api('/v1/ls?' + q({path: dir})).then(() => true, () => false))) dir = parentOf(dir);
+  if (dir === state.route.path) render(); else location.hash = dirHash(dir);
+}
+
+/* ------------------------------------------------------------- search */
+const input = $('#q');
+function syncSearchBox() {
+  const r = state.route;
+  if (r.view === 'search' && document.activeElement !== input) input.value = r.q;
+  for (const b of $('#modes').children) b.setAttribute('aria-pressed', b.dataset.mode === state.mode);
+  input.placeholder = state.mode === 'regex' ? 'Regular expression, e.g. retr(y|ies)'
+    : state.dir === '/' ? 'Search everything in your drive' : `Search in ${state.dir}`;
+}
+let typingTimer;      // pending search-as-you-type; cancelled by Enter and by any navigation
+function runSearch(replace) {
+  clearTimeout(typingTimer);
+  const query = input.value.trim(), r = state.route;
+  if (!query || !state.info) return;
+  const hash = searchHash(query, state.mode, r.view === 'search' ? r.path : state.dir, r.view === 'search' && r.matchCase);
+  if (hash === location.hash) return render();
+  if (replace && r.view === 'search') { history.replaceState(null, '', hash); render(); } else location.hash = hash;
+}
+$('#search-form').addEventListener('submit', e => { e.preventDefault(); runSearch(false); });
+input.addEventListener('input', () => { clearTimeout(typingTimer); typingTimer = setTimeout(() => runSearch(true), 320); });
+$('#modes').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  store.set('mode', state.mode = b.dataset.mode);
+  syncSearchBox();
+  runSearch(true);
+});
+
+const STOP_WORDS = new Set(('a an and are as at be by can do does for from how i if in is it my of on or our so that ' +
+  'the their there this to was we what when where which who why will with you your').split(' '));
+/** Regex that highlights the query's meaningful words, including simple inflections. */
+function termRegex(query) {
+  const words = (query.toLowerCase().match(/[\p{L}\p{N}_]{2,}/gu) || []).filter(w => !STOP_WORDS.has(w))
+    .map(w => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...new Set(words)].join('|')})[\\p{L}\\p{N}]*`, 'giu');
+}
+/** Best-effort JS version of the server-side (Python) regex, for highlighting only. */
+function grepRegex(pattern, matchCase) {
+  const src = pattern.replace(/\(\?P</g, '(?<'), flags = matchCase ? 'g' : 'gi';
+  try { return new RegExp(src, flags + 'u'); } catch {}
+  try { return new RegExp(src, flags); } catch { return null; }
+}
+/** Split `text` into text nodes and <mark> elements around matches of the global regex `re`. */
+function marked(text, re) {
+  if (!re) return [text];
+  const out = [];
+  let last = 0, m, guard = 0;
+  re.lastIndex = 0;
+  while ((m = re.exec(text)) && guard++ < 500) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    out.push(text.slice(last, m.index), h('mark', {text: m[0]}));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+const EXCERPT_LINES = 8;
+async function renderSearch(route, stale, limit = 10) {
+  const isRegex = route.mode === 'regex', scope = route.path !== '/' ? route.path : undefined;
+  const chip = scope && h('span', {class: 'chip'}, 'in ', h('code', {text: scope}),
+    h('button', {type: 'button', 'aria-label': 'Search the entire drive', title: 'Search the entire drive',
+      onclick: () => { location.hash = searchHash(route.q, route.mode, '/', route.matchCase); }}, icon('x')));
+  const caseBtn = isRegex && h('button', {class: 'btn small', type: 'button', 'aria-pressed': String(route.matchCase), title: 'Match case',
+    onclick: () => { location.hash = searchHash(route.q, route.mode, route.path, !route.matchCase); }}, 'Aa');
+  const head = text => h('div', {class: 'view-head'},
+    h('div', {class: 'summary'}, h('h1', {}, text, ' for ', h('strong', {text: `“${route.q}”`})), chip), caseBtn);
+  if (!route.q.trim()) return setView(stateBlock('search', 'Search your drive', 'Type a question, a few keywords, or switch to Regex for exact patterns.'));
+  let data;
+  try {
+    data = isRegex
+      ? await api('/v1/grep', {body: {pattern: route.q, path: scope, ignore_case: !route.matchCase, context: 1, limit: 200}})
+      : await api('/v1/search', {body: {query: route.q, path: scope, mode: route.mode, limit}});
+  } catch (e) {
+    if (e.status === 401 || stale()) return;
+    return setView(head('No results'), errorBox(e.message));
+  }
+  if (stale()) return;
+  const note = data.note && h('div', {class: 'note', text: data.note});
+  const count = isRegex ? data.matches.length : data.results.length;
+  if (!count) {
+    return setView(head('No results'), note, h('div', {class: 'panel'}, stateBlock('search', 'Nothing matched',
+      scope ? `No matches inside ${scope}. Clear the folder filter to search the entire drive.`
+        : isRegex ? `${plural(data.files_scanned, 'file')} scanned without a match.` : 'Try different words, or another search mode.')));
+  }
+  if (isRegex) return setView(head(plural(count, 'match', 'matches') + (data.truncated ? ' (first page)' : '')), grepResults(route, data));
+  const re = termRegex(route.q);
+  const more = count >= limit && limit < 50 && h('button', {class: 'btn', type: 'button', text: 'Show more results',
+    onclick: () => renderSearch(route, stale, 50)});
+  setView(head(plural(count, 'result')), note, data.results.map(r => resultCard(r, re)), more);
+  for (const pre of view.querySelectorAll('.passage')) {     // offer "Show more" where the excerpt cut text off
+    const cut = pre.dataset.more === '1' || pre.scrollHeight > pre.clientHeight + 2;
+    pre.classList.toggle('clamped', cut);
+    pre.nextElementSibling.hidden = !cut;
+  }
+}
+
+/** First line of the EXCERPT_LINES window with the most query-term hits: the excerpt shows a passage's best part. */
+function bestWindow(lines, re) {
+  const last = lines.length - EXCERPT_LINES;
+  if (!re || last <= 0) return 0;
+  const hits = lines.map(l => (l.match(re) || []).length);
+  let best = 0, bestSum = -1, sum = 0;
+  for (let i = 0; i < lines.length; i++) {
+    sum += hits[i] - (i >= EXCERPT_LINES ? hits[i - EXCERPT_LINES] : 0);
+    if (i >= EXCERPT_LINES - 1 && sum > bestSum) { bestSum = sum; best = i - EXCERPT_LINES + 1; }
+  }
+  while (best < last && !hits[best]) best++;      // start on the first matching line
+  return best;
+}
+
+function pathLink(path, range, extra) {
+  const dir = parentOf(path);
+  return h('a', {class: 'result-path', href: fileHash(path, range), title: path},
+    icon(iconFor({path, kind: 'text'})), h('span', {class: 'dir trunc', text: dir === '/' ? '/' : dir + '/'}),
+    h('span', {class: 'base trunc', text: baseName(path)}), extra);
+}
+function resultCard(r, re) {
+  const hasText = r.lines[0] > 0, range = hasText ? r.lines : null;
+  const lines = hasText && h('span', {class: 'lines', text: r.lines[0] === r.lines[1] ? `:${r.lines[0]}` : `:${r.lines[0]}-${r.lines[1]}`});
+  const pct = Math.round(Math.max(0, Math.min(1, r.score)) * 100);
+  return h('article', {class: 'result', onclick: ev => {
+      if (!ev.target.closest('a, button') && !String(getSelection())) location.hash = fileHash(r.path, range);
+    }},
+    h('div', {class: 'result-head'}, pathLink(r.path, range, lines),
+      h('div', {class: 'result-meta'},
+        (r.matched || []).map(m => h('span', {class: 'pill' + (m === 'semantic' ? ' accent' : ''), text: m})),
+        h('span', {class: 'score', title: `Relevance ${r.score.toFixed(3)}`}, h('i', {}, h('b', {style: `width:${pct}%`})), r.score.toFixed(2)))),
+    r.heading && h('div', {class: 'trail trunc', text: r.heading.split(' > ').join('  ›  ')}),
+    hasText ? passage(r.text, re) : h('p', {class: 'trail dim', text: 'Matched by file name'}));
+}
+/** Passage text clamped to its best lines, with a toggle to show all of it. */
+function passage(text, re) {
+  const lines = text.split('\n'), start = bestWindow(lines, re);
+  const excerpt = [start > 0 && h('span', {class: 'dim', text: '⋯\n'}), marked(lines.slice(start, start + EXCERPT_LINES).join('\n'), re)];
+  const pre = h('pre', {class: 'passage', 'data-more': lines.length > EXCERPT_LINES ? '1' : '0'}, excerpt);
+  const toggle = h('button', {class: 'more', type: 'button', hidden: true, 'aria-expanded': 'false', text: 'Show more', onclick: () => {
+    const open = pre.classList.toggle('open');
+    fill(pre, open ? marked(text, re) : excerpt);
+    toggle.textContent = open ? 'Show less' : 'Show more';
+    toggle.setAttribute('aria-expanded', String(open));
+  }});
+  return [pre, toggle];
+}
+
+/** ripgrep-style output: one panel per file, matching lines with dimmed context lines. */
+function grepResults(route, data) {
+  const re = grepRegex(route.q, route.matchCase), groups = new Map();
+  for (const m of data.matches) {
+    if (!groups.has(m.path)) groups.set(m.path, new Map());
+    const rows = groups.get(m.path);
+    (m.before || []).forEach((t, i) => { const n = m.line - m.before.length + i; if (!rows.has(n)) rows.set(n, {text: t}); });
+    (m.after || []).forEach((t, i) => { const n = m.line + 1 + i; if (!rows.has(n)) rows.set(n, {text: t}); });
+    rows.set(m.line, {text: m.text, hit: true});
+  }
+  const panels = [...groups].map(([path, rows]) => {
+    const body = h('div', {class: 'grep-body'});
+    let prev = 0;
+    for (const n of [...rows.keys()].sort((a, b) => a - b)) {
+      const row = rows.get(n);
+      if (prev && n > prev + 1) body.append(h('div', {class: 'grep-gap'}));
+      body.append(h('a', {class: 'grep-row' + (row.hit ? '' : ' ctx'), href: fileHash(path, [n, n])},
+        h('span', {class: 'ln', text: n}), h('span', {class: 'lt'}, row.hit ? marked(row.text, re) : row.text)));
+      prev = n;
+    }
+    const total = data.counts[path] || 0;
+    return h('section', {class: 'panel grep-file'},
+      h('div', {class: 'grep-head'}, pathLink(path, null), h('span', {class: 'pill', text: plural(total, 'match', 'matches')})), body);
+  });
+  const scanned = `${plural(data.files_scanned, 'file')} scanned` + (data.truncated ? ' · showing the first 200 matches' : '');
+  return [...panels, h('p', {class: 'foot-note', text: scanned})];
+}
+
+/* -------------------------------------------------------- file viewer */
+const PAGE_LINES = 500;
+let viewer = null;   // state of the open file: {path, code, foot, next, total, more, range, pending}
+const pager = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) loadMore(viewer); }, {rootMargin: '600px'});
+const readPage = (path, offset) => api('/v1/read?' + q({path, offset, limit: PAGE_LINES}));
+
+function fileHead(file) {
+  const meta = [kindLabel(file), fmtBytes(file.size), file.lines != null && plural(file.lines, 'line'), 'modified ' + relTime(file.updated_at)];
+  return [crumbsHead(file.path), h('div', {class: 'file-title'},
+    h('span', {class: 'file-icon'}, icon(iconFor(file))),
+    h('div', {class: 'file-meta'}, h('h1', {class: 'trunc', text: baseName(file.path), title: file.path}),
+      h('p', {class: 'trunc', text: meta.filter(Boolean).join(' · '), title: fullTime(file.updated_at)})),
+    h('button', {class: 'btn', type: 'button', onclick: () => download(file.path)}, icon('download'), h('span', {text: 'Download original'})),
+    iconBtn('x', 'Close file (Esc)', closeViewer))];
+}
+function closeViewer() {
+  if (inAppNavs > 0) history.back(); else location.hash = dirHash(parentOf(state.route.path));
+}
+
+async function renderFile(route, stale) {
+  if (viewer && viewer.path === route.path && viewer.code.isConnected) return setRange(viewer, route.range, true);
+  viewer = null;
+  let file;
+  try {
+    file = await api('/v1/stat?' + q({path: route.path}));
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    return stale() ? undefined : renderMissing(route, stale);
+  }
+  if (stale()) return;
+  if (file.lines == null || file.status === 'pending') return renderNoText(file, stale);
+  const page = await readPage(route.path, 1);
+  if (stale()) return;
+  const v = viewer = {path: route.path, next: 1, total: 0, more: false, range: null, pending: null};
+  v.code = h('div', {class: 'code', style: `--digits:${String(page.total_lines).length}`, onclick: ev => onLineClick(v, ev)});
+  v.foot = h('div', {class: 'code-foot'});
+  setView(fileHead(page.file), h('div', {class: 'panel'}, v.code, v.foot));
+  appendPage(v, page);
+  await setRange(v, route.range, true);
+}
+function appendPage(v, page) {
+  v.code.append(...page.lines.map((text, i) => {
+    const n = page.start + i;
+    return h('div', {class: 'line', id: 'L' + n},
+      h('a', {class: 'ln', href: fileHash(v.path, [n, n]), tabindex: '-1', 'data-n': n, text: n}), h('span', {class: 'lt', text}));
+  }));
+  v.next = page.start + page.lines.length;
+  v.total = page.total_lines;
+  v.more = page.truncated && page.lines.length > 0;
+  fill(v.foot,
+    h('span', {text: v.more ? `Lines 1–${num(v.next - 1)} of ${num(v.total)}` : `${plural(v.total, 'line')} · end of file`}),
+    v.more && h('button', {class: 'btn small', type: 'button', text: 'Load more', onclick: () => loadMore(v)}));
+  pager.disconnect();                       // re-observe so a still-visible footer triggers the next page
+  if (v.more) pager.observe(v.foot);
+}
+function loadMore(v) {
+  if (!v || !v.more) return Promise.resolve();
+  return v.pending || (v.pending = readPage(v.path, v.next)
+    .then(page => { if (viewer === v) appendPage(v, page); }, e => { v.more = false; toast(e.message, true); })
+    .finally(() => { v.pending = null; }));
+}
+/** Highlight lines [from, to], loading further pages first if the range is beyond what is shown. */
+async function setRange(v, range, scroll) {
+  v.range = range;
+  for (let i = 0; range && v.more && v.next <= range[1] && i < 100; i++) await loadMore(v);
+  if (viewer !== v) return;
+  v.code.querySelectorAll('.hl').forEach(el => el.classList.remove('hl'));
+  if (!range) return;
+  for (let n = range[0]; n <= Math.min(range[1], v.next - 1); n++) document.getElementById('L' + n)?.classList.add('hl');
+  const first = document.getElementById('L' + range[0]), last = document.getElementById('L' + Math.min(range[1], v.next - 1));
+  if (!scroll || !first || !last) return;
+  const fits = last.getBoundingClientRect().bottom - first.getBoundingClientRect().top < innerHeight * 0.55;
+  first.scrollIntoView({block: fits ? 'center' : 'start'});     // long ranges: start just below the sticky header
+}
+/** Click a line number to link to it; shift-click extends the selection to a range. */
+function onLineClick(v, ev) {
+  const a = ev.target.closest('a.ln');
+  if (!a) return;
+  ev.preventDefault();
+  const n = +a.dataset.n, from = v.range && ev.shiftKey ? v.range[0] : n;
+  const range = [Math.min(from, n), Math.max(from, n)];
+  history.replaceState(null, '', fileHash(v.path, range));
+  shownHash = location.hash;
+  state.route = parseRoute();
+  setRange(v, range, false);
+}
+async function renderMissing(route, stale) {
+  const isDir = await api('/v1/ls?' + q({path: route.path})).then(() => true, () => false);
+  if (stale()) return;
+  if (isDir) return location.replace(dirHash(route.path));       // a folder linked without its trailing slash
+  setView(crumbsHead(route.path), h('div', {class: 'panel'}, stateBlock('file', 'File not found',
+    `Nothing is stored at ${route.path}. It may have been moved or deleted.`,
+    h('a', {class: 'btn', href: dirHash(parentOf(route.path)), text: 'Open containing folder'}))));
+}
+/** The file is stored but has no readable text: binary, failed to parse, or still being indexed. */
+async function renderNoText(file, stale) {
+  const indexing = file.status === 'pending';
+  const block = stateBlock(iconFor(file), indexing ? 'Still indexing' : 'No text content',
+    indexing ? 'This file is being converted to text. It will be readable and searchable in a moment.'
+      : `agentDocs could not extract text from this ${kindLabel(file).toLowerCase()} file, so agents can find it by name but not by content.`,
+    file.error && h('p', {class: 'dim', text: file.error}),
+    h('button', {class: 'btn', type: 'button', onclick: () => download(file.path)}, icon('download'), 'Download original'));
+  setView(fileHead(file), h('div', {class: 'panel'}, block));
+  if (!indexing && (file.content_type || '').startsWith('image/') && file.size < 20e6) {     // bonus: preview images
+    const blob = await api(fileUrl(file.path), {blob: true}).catch(() => null);
+    if (blob && !stale()) block.replaceChild(h('img', {src: URL.createObjectURL(blob), alt: baseName(file.path)}), block.firstChild);
+  }
+}
+
+/* ------------------------------------------------------------ uploads */
+const uploads = {items: [], queue: [], active: 0, hideTimer: 0};
+const UPLOAD_CONCURRENCY = 4;
+
+function enqueueUploads(list, destDir) {
+  const fresh = list.filter(f => !/^(\.DS_Store|Thumbs\.db)$/.test(f.file.name))
+    .map(f => ({file: f.file, name: f.rel, path: joinPath(destDir, f.rel), status: 'queued'}));
+  if (!fresh.length) return;
+  clearTimeout(uploads.hideTimer);
+  uploads.items.push(...fresh);
+  uploads.queue.push(...fresh);
+  pumpUploads();
+}
+function pumpUploads() {
+  while (uploads.active < UPLOAD_CONCURRENCY && uploads.queue.length) {
+    const item = uploads.queue.shift();
+    uploads.active++;
+    item.status = 'uploading';
+    putFile(item).then(() => { item.status = 'done'; }, e => { item.status = 'error'; item.error = e.message; }).finally(() => {
+      uploads.active--;
+      pumpUploads();
+      refreshAfterUpload();
+    });
+  }
+  renderUploads();
+}
+/** PUT one file with XMLHttpRequest (fetch cannot report upload progress). */
+function putFile(item) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', fileUrl(item.path));
+    if (state.key) xhr.setRequestHeader('Authorization', 'Bearer ' + state.key);
+    xhr.setRequestHeader('Content-Type', item.file.type || 'application/octet-stream');
+    xhr.upload.onprogress = e => { if (e.lengthComputable && item.bar) item.bar.style.width = Math.round(e.loaded / e.total * 100) + '%'; };
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.onload = () => {
+      if (xhr.status < 300) return resolve();
+      let message = `Upload failed (${xhr.status})`;
+      try { message = JSON.parse(xhr.responseText).error.message; } catch {}
+      if (xhr.status === 401) showSignIn('Your API key is no longer valid.');
+      reject(new Error(message));
+    };
+    xhr.send(item.file);
+  });
+}
+const refreshAfterUpload = debounce(() => {
+  refreshInfo();
+  if (state.route.view === 'dir') render();
+  if (!uploads.active && !uploads.queue.length && !uploads.items.some(i => i.status === 'error')) {
+    uploads.hideTimer = setTimeout(clearUploads, 4000);
+  }
+}, 250);
+function clearUploads() {
+  uploads.items = uploads.items.filter(i => i.status === 'queued' || i.status === 'uploading');
+  renderUploads();
+}
+function renderUploads() {
+  const panel = $('#uploads'), {items} = uploads;
+  panel.hidden = !items.length;
+  if (!items.length) return;
+  const count = s => items.filter(i => i.status === s).length;
+  const done = count('done'), failed = count('error'), busy = uploads.active + uploads.queue.length > 0;
+  const title = busy ? `Uploading ${num(Math.min(items.length, done + failed + 1))} of ${num(items.length)}`
+    : failed ? `${num(done)} uploaded, ${num(failed)} failed` : `${plural(done, 'file')} uploaded`;
+  const order = {error: 0, uploading: 1, queued: 2, done: 3}, glyph = {error: 'alert', uploading: 'loader', queued: 'file', done: 'check'};
+  const shown = [...items].sort((a, b) => order[a.status] - order[b.status]).slice(0, 100);
+  fill(panel,
+    h('header', {}, h('span', {text: title}), iconBtn('x', busy ? 'Hide finished uploads' : 'Dismiss', clearUploads)),
+    h('ul', {}, shown.map(item => {
+      const bar = item.status === 'uploading' && h('b');
+      item.bar = bar || null;
+      return h('li', {class: item.status},
+        icon(glyph[item.status], item.status === 'uploading' && 'spin'),
+        h('span', {class: 'trunc', text: item.name, title: item.path}),
+        h('span', {text: item.status === 'queued' ? 'Queued' : item.status === 'done' ? fmtBytes(item.file.size) : ''}),
+        item.error && h('em', {text: item.error}), bar && h('span', {class: 'bar'}, bar));
+    }), items.length > shown.length && h('li', {}, h('span'), h('span', {class: 'dim', text: `and ${num(items.length - shown.length)} more`}))));
+}
+
+// File pickers. Folder picks carry webkitRelativePath ("folder/sub/file.txt").
+for (const id of ['file-input', 'dir-input']) {
+  $('#' + id).addEventListener('change', e => {
+    enqueueUploads([...e.target.files].map(file => ({file, rel: file.webkitRelativePath || file.name})), state.dir);
+    e.target.value = '';
+  });
+}
+
+/** Walk dropped FileSystemEntry objects (files and folders) into [{file, rel}] with relative paths. */
+async function walkEntries(entries, prefix = '') {
+  const out = [];
+  for (const entry of entries) {
+    if (entry.isFile) {
+      out.push({file: await new Promise((ok, fail) => entry.file(ok, fail)), rel: prefix + entry.name});
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {   // readEntries returns results in batches until it yields an empty one
+        const batch = await new Promise((ok, fail) => reader.readEntries(ok, fail));
+        if (!batch.length) break;
+        out.push(...await walkEntries(batch, prefix + entry.name + '/'));
+      }
+    }
+  }
+  return out;
+}
+const dragHasFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+let dragDepth = 0;
+function setDropZone(on) {
+  dragDepth = on ? dragDepth : 0;
+  $('#drop').hidden = !on;
+  $('#drop-label').textContent = `Drop to upload to ${state.dir === '/' ? 'Drive' : state.dir}`;
+}
+window.addEventListener('dragenter', e => { if (dragHasFiles(e) && canWrite()) { e.preventDefault(); dragDepth++; setDropZone(true); } });
+window.addEventListener('dragover', e => { if (dragHasFiles(e)) e.preventDefault(); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) setDropZone(false); });
+window.addEventListener('drop', async e => {
+  if (!dragHasFiles(e)) return;
+  e.preventDefault();
+  setDropZone(false);
+  if (!canWrite()) return;
+  const dest = state.dir;
+  // Entries must be taken synchronously: the DataTransfer is emptied after this tick.
+  const entries = [...e.dataTransfer.items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const plain = [...e.dataTransfer.files].map(file => ({file, rel: file.name}));
+  try {
+    enqueueUploads(entries.length ? await walkEntries(entries) : plain, dest);
+  } catch (err) {
+    toast('Could not read the dropped items: ' + err.message, true);
+  }
+});
+
+/* ------------------------------------------------------------ dialogs */
+function snippet(label, text) {
+  return h('div', {class: 'snippet'},
+    h('header', {}, h('span', {text: label}), iconBtn('copy', `Copy: ${label}`, () => copyText(text))),
+    h('pre', {}, h('code', {text})));
+}
+const mcpUrl = () => location.origin + '/mcp';
+const claudeCommand = key => `claude mcp add --transport http agentdocs ${mcpUrl()}` +
+  (state.info && state.info.auth ? ` --header "Authorization: Bearer ${key}"` : '');
+
+function openConnect() {
+  const info = state.info, body = $('#connect-body');
+  const tools = ['search', 'grep', 'glob', 'ls', 'read', ...(info.read_only ? [] : ['write', 'edit', 'move', 'delete'])];
+  const draw = useKey => {
+    const key = useKey ? state.key : 'YOUR_API_KEY';      // the real key is only shown on request
+    const config = {mcpServers: {agentdocs: {url: mcpUrl(), ...(info.auth ? {headers: {Authorization: 'Bearer ' + key}} : {})}}};
+    fill(body,
+      snippet('Claude Code', claudeCommand(key)),
+      snippet('Cursor, VS Code and other MCP clients', JSON.stringify(config, null, 2)),
+      info.auth && state.key && h('label', {class: 'check'},
+        h('input', {type: 'checkbox', checked: useKey, onchange: e => draw(e.target.checked)}), 'Fill in the API key I am signed in with'),
+      h('div', {class: 'tools'}, h('span', {text: `Your agent gets ${tools.length} tools:`}), tools.map(t => h('code', {text: t}))),
+      h('div', {class: 'server-meta', text: [`agentDocs ${info.version}`, `workspace ${info.workspace}`, `${info.index} index`,
+        `${info.storage} storage`, info.embeddings ? `embeddings ${info.embeddings}` : 'keyword search only',
+        info.read_only && 'read-only'].filter(Boolean).join(' · ')}));
+  };
+  draw(false);
+  $('#connect').showModal();
+}
+$('#connect-btn').addEventListener('click', openConnect);
+for (const dlg of document.querySelectorAll('dialog')) {
+  dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });   // backdrop or close button
+}
+
+/** Confirm / prompt dialog. Resolves to the input value (or true), or null when cancelled. */
+function askModal({title, message, label, value, confirm, danger}) {
+  const dlg = $('#modal'), field = label && h('input', {type: 'text', value, spellcheck: 'false', autocomplete: 'off', required: true});
+  $('#modal-title').textContent = title;
+  fill($('#modal-body'),
+    message && h('p', {text: message}), field && h('label', {class: 'field'}, label, field),
+    h('div', {class: 'dlg-foot'},
+      h('button', {class: 'btn', type: 'button', text: 'Cancel', onclick: () => dlg.close()}),
+      h('button', {class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'submit', value: 'ok', text: confirm})));
+  dlg.returnValue = '';
+  dlg.showModal();
+  if (field) { field.focus(); field.setSelectionRange(value.lastIndexOf('/') + 1, value.length); }
+  return new Promise(resolve => dlg.addEventListener('close', () =>
+    resolve(dlg.returnValue === 'ok' ? (field ? field.value.trim() : true) : null), {once: true}));
+}
+
+/* ------------------------------------------------- sign in and startup */
+function showSignIn(message) {
+  state.info = null;
+  document.body.classList.add('signed-out');
+  $('#signin').hidden = false;
+  $('#signin-error').hidden = !message;
+  $('#signin-error').textContent = message || '';
+  $('#key-input').focus();
+}
+$('#signin-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  state.key = $('#key-input').value.trim();
+  try {
+    await api('/v1/info', {quiet: true});
+  } catch (err) {
+    state.key = '';
+    return showSignIn(err.status === 401 ? 'That key was not accepted. Check it and try again.' : err.message);
+  }
+  store.set('key', state.key);
+  $('#key-input').value = '';
+  boot();
+});
+$('#signout-btn').addEventListener('click', () => {
+  store.set('key', null);
+  state.key = '';
+  $('#signout-btn').hidden = true;
+  fill(view);
+  showSignIn('');
+});
+
+async function boot() {
+  try {
+    state.info = await api('/v1/info', {quiet: true});
+  } catch (e) {
+    if (e.status === 401) return showSignIn(state.key ? 'Your saved API key was rejected.' : '');
+    return setView(errorBox(e.message));
+  }
+  document.body.classList.remove('signed-out');
+  $('#signin').hidden = true;
+  $('#signout-btn').hidden = !state.key;
+  refreshInfo();
+  render();
+}
+
+document.addEventListener('keydown', e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+  if (document.querySelector('dialog[open]')) return;          // dialogs handle their own Esc
+  if (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    input.focus();
+    input.select();
+  } else if (e.key === 'Escape') {
+    if (e.target === input) input.blur();
+    else if (state.route.view === 'file' && state.info) closeViewer();
+  }
+});
+
+boot();
+</script>
+</body>
+</html>
