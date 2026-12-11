@@ -43,13 +43,19 @@ class LocalBlobStore(BlobStore):
             raise KeyError(key) from None
 
     def stream(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        # Opened now, not on first read: the caller learns about a missing blob
+        # immediately, and an open file outlives a concurrent delete.
         try:
             f = open(self._path(key), "rb")  # noqa: SIM115 - closed by the generator
         except FileNotFoundError:
             raise KeyError(key) from None
-        with f:
-            while chunk := f.read(chunk_size):
-                yield chunk
+
+        def chunks() -> Iterator[bytes]:
+            with f:
+                while chunk := f.read(chunk_size):
+                    yield chunk
+
+        return chunks()
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)

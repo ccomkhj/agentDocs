@@ -11,7 +11,7 @@ import re
 
 from .models import Chunk
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S.*)$")  # the title is stripped by the caller
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -29,6 +29,7 @@ def chunk_text(
     """
     if not text or not text.strip():
         return []
+    overlap = min(overlap, target // 2)
     chunks: list[Chunk] = []
     trail: list[tuple[int, str]] = []  # (level, title) of the open markdown headings
     buf: list[tuple[int, str]] = []  # (line number, text)
@@ -82,7 +83,7 @@ def chunk_text(
                 level = len(m.group(1))
                 while trail and trail[-1][0] >= level:
                     trail.pop()
-                trail.append((level, m.group(2)[:120]))
+                trail.append((level, m.group(2).strip()[:120]))
                 if not buf:
                     heading = trail_str()
             elif buf and (

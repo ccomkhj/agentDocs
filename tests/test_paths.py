@@ -3,7 +3,7 @@ import re
 import pytest
 
 from agentdocs import paths
-from agentdocs.errors import InvalidPath
+from agentdocs.errors import InvalidPath, InvalidRequest
 
 
 @pytest.mark.parametrize(
@@ -69,7 +69,33 @@ def test_path_filter_absolute_glob_narrows_prefix():
     assert not re.search(flt.regex, "/reports/2024/deep/q1.md")
 
 
-def test_path_filter_accepts_glob_as_path():
-    flt = paths.path_filter("/docs/**/*.md")
-    assert flt.prefix == "/docs/"
-    assert re.search(flt.regex, "/docs/a/b.md")
+def test_path_filter_takes_the_path_literally():
+    # Next.js-style names are common in code: `[id]` is a directory, not a glob.
+    flt = paths.path_filter("/app/[id]", "*.tsx")
+    assert flt.prefix == "/app/[id]/"
+    assert re.search(flt.regex, "/app/[id]/page.tsx") and not re.search(flt.regex, "/app/i/p.tsx")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["/a\tb.txt", "/esc\x1b[31m.txt", "/rtl\u202etxt.exe", "/dir/\U0010ffffhidden", "/x\udcff.txt"],
+)
+def test_control_and_unencodable_characters_are_rejected(bad):
+    with pytest.raises(InvalidPath):
+        paths.normalize(bad)
+
+
+def test_glob_wildcard_runs_collapse_into_one_quantifier():
+    # `*?*?*?` used to become six quantifiers that backtrack against each other.
+    assert paths.glob_to_regex("*?*?*?!") == "^[^/]{3,}!$"
+    assert paths.glob_to_regex("???.md") == r"^[^/]{3}\.md$"
+    assert paths.glob_to_regex("a?b") == "^a[^/]b$"
+    assert paths.glob_to_regex("***/x") == "^(?:.*/)?x$"
+    rx = re.compile(paths.glob_to_regex("*?*?*?*?*?*?*?*?*?*!"))
+    assert not rx.search("a" * 60) and rx.search("a" * 9 + "!")
+
+
+@pytest.mark.parametrize("bad", ["[!]", "[z-a]", "{a,{b}", "x" * 2000])
+def test_invalid_globs_are_a_client_error(bad):
+    with pytest.raises(InvalidRequest):
+        paths.glob_to_regex(bad)

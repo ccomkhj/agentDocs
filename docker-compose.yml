@@ -2,15 +2,19 @@
 #
 #   docker compose up -d          -> http://localhost:8321
 #
-# To serve beyond localhost, set an API key:
-#   AGENTDOCS_API_KEY=$(openssl rand -hex 24) docker compose up -d
+# Without an API key the server is open to whoever can reach it, so the port is
+# published on this machine only. To serve other machines, set a key:
+#   AGENTDOCS_API_KEY=$(openssl rand -hex 24) AGENTDOCS_BIND=0.0.0.0 docker compose up -d
 services:
   agentdocs:
     build: .
     ports:
-      - "8321:8321"
+      - "${AGENTDOCS_BIND:-127.0.0.1}:8321:8321"
     environment:
       AGENTDOCS_API_KEY: ${AGENTDOCS_API_KEY:-}
+      # Inside a container every client looks remote; these are the Host names
+      # keyless requests may use. Only relevant while no API key is set.
+      AGENTDOCS_ALLOWED_HOSTS: ${AGENTDOCS_ALLOWED_HOSTS:-localhost,127.0.0.1}
       AGENTDOCS_EMBEDDINGS: ${AGENTDOCS_EMBEDDINGS:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes:

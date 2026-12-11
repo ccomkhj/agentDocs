@@ -154,3 +154,29 @@ def test_remote_mode_talks_to_a_server(cli, tree, tmp_path):
         server.should_exit = True
         thread.join(timeout=10)
         engine.close()
+
+
+def test_api_key_flag_becomes_the_servers_root_key(tmp_path, monkeypatch):
+    from agentdocs.cli import _Context
+
+    monkeypatch.delenv("AGENTDOCS_API_KEY", raising=False)
+    ctx = _Context(str(tmp_path), None, "s3cret", None, "none")
+    assert ctx.settings.api_key == "s3cret" and ctx.api_key == "s3cret"
+
+
+def test_bad_configuration_is_a_clean_message(cli, monkeypatch):
+    monkeypatch.setenv("AGENTDOCS_WORKERS", "abc")
+    r = cli("info", ok=False)
+    assert r.exit_code == 2 and "AGENTDOCS_WORKERS must be a number" in r.output
+    monkeypatch.delenv("AGENTDOCS_WORKERS")
+    r = cli("--embeddings", "bogus", "info", ok=False)
+    assert r.exit_code == 2 and "unknown embeddings provider" in r.output
+
+
+def test_add_reports_unstorable_names_and_carries_on(cli, tmp_path):
+    root = tmp_path / "odd"
+    root.mkdir()
+    (root / "ok.txt").write_text("fine")
+    (root / "bad\x1bname.txt").write_text("escape in the name")
+    r = cli("add", root, ok=False)
+    assert "1 added" in r.output and "1 failed" in r.output

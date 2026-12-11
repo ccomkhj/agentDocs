@@ -21,8 +21,16 @@ except ImportError:  # pragma: no cover - Python 3.10
 MIN_LITERAL = 3  # a trigram index cannot serve anything shorter
 
 
+# Syntax the `regex` engine gives a meaning that Python's `re` parser, used
+# here, reads as plain characters: POSIX classes (`[[:alpha:]]`) and fuzzy
+# matching (`(?:foo){e<=1}`). `{` counts only when it is not a counted repeat.
+_FOREIGN = re.compile(r"\[:|(?<!\\)(?:\\\\)*\{(?!\d+(?:,\d*)?\}|,\d+\})")
+
+
 def required_literals(pattern: str, ignore_case: bool = False) -> list[str]:
     """Return literals (len >= 3) that must appear, on one line, in any match."""
+    if _FOREIGN.search(pattern):
+        return []
     try:
         parsed = _p.parse(pattern, re.IGNORECASE if ignore_case else 0)
     except Exception:

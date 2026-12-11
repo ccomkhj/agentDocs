@@ -35,7 +35,7 @@ class S3BlobStore(BlobStore):
         return self._body(key).read()
 
     def stream(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
-        yield from self._body(key).iter_chunks(chunk_size)
+        return self._body(key).iter_chunks(chunk_size)  # the object is opened right here
 
     def delete(self, key: str) -> None:
         self._s3.delete_object(Bucket=self.bucket, Key=self._key(key))

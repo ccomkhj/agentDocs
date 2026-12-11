@@ -131,3 +131,42 @@ def test_iter_text_like_wildcards_are_not_trusted(drive):
     assert drive.grep(r"value_100%_done").counts == {"/a.txt": 1}
     got = [p for p, _ in drive.engine.index.iter_text("default", PathFilter(), ["value_100%_done"])]
     assert "/a.txt" in got
+
+
+def test_case_insensitive_matches_beyond_ascii_are_not_lost(drive):
+    drive.write("/plain.txt", "top secret\n")
+    drive.write("/long-s.txt", "top \u017fecret\n")  # LATIN SMALL LETTER LONG S
+    drive.write("/kelvin.txt", "300 \u212aelvin\n")  # KELVIN SIGN
+    drive.write("/other.txt", "nothing\n")
+    res = drive.grep("secret", ignore_case=True)
+    assert sorted(res.counts) == ["/long-s.txt", "/plain.txt"] and res.indexed
+    assert res.files_scanned == 3  # the two candidates plus the other odd-case file
+    assert list(drive.grep("(?i)kelvin").counts) == ["/kelvin.txt"]
+    assert list(drive.grep("secret").counts) == ["/plain.txt"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text", "lines"),
+    [
+        (r"^[^a]*+$", "ccb\nxa\n", [1]),  # possessive: must not run across lines
+        (r"^(?>[^a]*)$", "ccb\nxa\n", [1]),
+        (r"(?-m:^)foo", "line1\nfoo\n", [2]),  # every line is its own text
+        (r"[[:alpha:]]abc", "xabc\n", [1]),  # POSIX class, not the literal "]abc"
+        (r"(?:hunter){e<=1}", "the huntr2 password\n", [1]),  # fuzzy match
+        (r"sec[rx]et\{", "a secret{ here\n", [1]),
+    ],
+)
+def test_engine_specific_syntax_is_matched_exactly(drive, pattern, text, lines):
+    drive.write("/t.txt", text)
+    drive.write("/noise.txt", "unrelated\n")
+    assert [m.line for m in drive.grep(pattern).matches if m.path == "/t.txt"] == lines
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["a{5000000}", "(?:a{1000}){1000}", "(" * 3000 + ")" * 3000, "(?R)", "(a|(?1))*$", "x" * 3000],
+)
+def test_expensive_patterns_are_refused_up_front(drive, pattern):
+    drive.write("/a.txt", "aaaa\n")
+    with pytest.raises(InvalidRequest):
+        drive.grep(pattern)

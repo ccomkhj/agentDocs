@@ -17,10 +17,12 @@ class BlobStore(ABC):
         """Return the blob; raise `KeyError` if it does not exist."""
 
     def stream(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
-        """Yield the blob in pieces (backends override this to avoid buffering)."""
+        """The blob in pieces (backends override this to avoid buffering).
+
+        Raises `KeyError` right away, not on first iteration, if it does not exist.
+        """
         data = self.get(key)
-        for i in range(0, len(data), chunk_size):
-            yield data[i : i + chunk_size]
+        return (data[i : i + chunk_size] for i in range(0, len(data), chunk_size))
 
     @abstractmethod
     def delete(self, key: str) -> None:

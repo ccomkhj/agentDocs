@@ -276,13 +276,17 @@ has the same methods over REST.
 ## Security
 
 - With no API key configured the server runs in **open mode** and only answers
-  requests addressed to `localhost`, which also blocks DNS-rebinding attacks
-  from web pages. To serve anything else, set `AGENTDOCS_API_KEY`.
+  requests that come from the same machine and are addressed to `localhost`
+  (which also blocks DNS-rebinding attacks from web pages). To serve anything
+  else, set `AGENTDOCS_API_KEY`.
+- Web pages on other origins cannot write to the drive through a visitor's
+  browser: state-changing requests with a foreign `Origin` are refused.
 - Workspace keys (`agentdocs keys create`) are stored hashed, bound to one
   workspace, and can be read-only. Workspaces never see each other's files.
 - Uploaded files are served back with `Content-Security-Policy: sandbox` and
   `nosniff`, so an uploaded HTML or SVG file cannot script the UI's origin.
-- `grep` runs with a time budget, so a pathological regex cannot pin a worker.
+- `grep` runs with a time budget and refuses patterns that are expensive to
+  compile, so a pathological regex cannot pin a worker.
 - Put TLS in front (Caddy, nginx, a cloud load balancer); agentDocs speaks
   plain HTTP.
 

@@ -6,20 +6,25 @@ Directories are implicit (as in S3): a directory exists while a file lives under
 from __future__ import annotations
 
 import re
+import unicodedata
 
-from .errors import InvalidPath
+from .errors import InvalidPath, InvalidRequest
 from .models import PathFilter
 
 MAX_PATH = 1024
-_GLOB_CHARS = re.compile(r"[*?\[]")
+GLOB_CHARS = re.compile(r"[*?\[]")
+# Bidirectional overrides and the code points range scans use as a sentinel.
+_FORBIDDEN = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufffe\uffff\U0010ffff")
 
 
 def normalize(path: str) -> str:
     """Return the canonical form of a file path: `/a/b.txt`."""
     if not isinstance(path, str) or not path.strip():
         raise InvalidPath("path must be a non-empty string")
-    if "\x00" in path or "\n" in path or "\r" in path:
-        raise InvalidPath("path contains control characters")
+    # Control characters would let a file name rewrite a terminal or an agent's
+    # context; lone surrogates (undecodable file names) cannot be stored.
+    if any(c in _FORBIDDEN or unicodedata.category(c) in ("Cc", "Cs") for c in path):
+        raise InvalidPath("path contains control or unencodable characters")
     parts: list[str] = []
     for part in path.replace("\\", "/").split("/"):
         if part in ("", "."):
@@ -57,22 +62,36 @@ def glob_to_regex(pattern: str) -> str:
     `*` and `?` stay inside one path segment, `**` crosses segments, `[abc]` and
     `{a,b}` work as in a shell.
     """
+    if len(pattern) > MAX_PATH:
+        raise InvalidRequest(f"glob longer than {MAX_PATH} characters")
     i, n, out, depth = 0, len(pattern), [], 0
     while i < n:
         c = pattern[i]
-        if c == "*":
-            if pattern[i : i + 2] == "**":
-                i += 2
-                if pattern[i : i + 1] == "/":  # `**/` also matches zero directories
-                    i += 1
-                    out.append("(?:.*/)?")
-                else:
-                    out.append(".*")
-                continue
-            out.append("[^/]*")
-        elif c == "?":
-            out.append("[^/]")
-        elif c == "[":
+        if c == "*" and pattern[i : i + 2] == "**":
+            i += 2
+            while pattern[i : i + 1] == "*":
+                i += 1
+            if pattern[i : i + 1] == "/":  # `**/` also matches zero directories
+                i += 1
+                out.append("(?:.*/)?")
+            else:
+                out.append(".*")
+            continue
+        if c in "*?":
+            # A run such as `*?*?` is "at least two characters": one quantifier
+            # instead of several that would backtrack against each other.
+            j = i
+            while j < n and pattern[j] in "*?" and pattern[j : j + 2] != "**":
+                j += 1
+            run = pattern[i:j]
+            least = run.count("?")
+            if "*" not in run:
+                out.append("[^/]" if least == 1 else f"[^/]{{{least}}}")
+            else:
+                out.append("[^/]*" if not least else f"[^/]{{{least},}}")
+            i = j
+            continue
+        if c == "[":
             j = pattern.find("]", i + 2)
             if j == -1:
                 out.append(r"\[")
@@ -93,25 +112,27 @@ def glob_to_regex(pattern: str) -> str:
         else:
             out.append(re.escape(c))
         i += 1
-    return "^" + "".join(out) + "$"
+    result = "^" + "".join(out) + "$"
+    try:
+        re.compile(result)
+    except re.error:
+        raise InvalidRequest(f"invalid glob pattern: {pattern}") from None
+    return result
 
 
 def path_filter(path: str | None = None, glob: str | None = None) -> PathFilter:
-    """Build a filter from a directory/file `path` and/or a `glob`.
+    """Build a filter from a directory `path` (taken literally) and/or a `glob`.
 
     A relative glob (`*.pdf`, `notes/**`) matches at any depth under `path`, like
     ripgrep's `--glob`; a glob starting with `/` is anchored at the root.
     """
-    path = (path or "/").strip() or "/"
-    if _GLOB_CHARS.search(path):  # tolerate a glob passed as the path
-        glob, path = (path if glob is None else glob), "/"
     prefix = normalize_dir(path)
     regex = None
     if glob:
         glob = glob.strip().replace("\\", "/")
         if glob.startswith("/"):
             regex = glob_to_regex(glob)
-            static = _GLOB_CHARS.split(glob, maxsplit=1)[0].split("{", 1)[0]
+            static = GLOB_CHARS.split(glob, maxsplit=1)[0].split("{", 1)[0]
             static = static[: static.rfind("/") + 1]
             if static.startswith(prefix):
                 prefix = static
@@ -119,15 +140,3 @@ def path_filter(path: str | None = None, glob: str | None = None) -> PathFilter:
             body = glob_to_regex(glob)[1:-1]
             regex = "^" + re.escape(prefix) + "(?:.*/)?" + body + "$"
     return PathFilter(prefix=prefix, regex=regex)
-
-
-def file_or_dir_filter(path: str | None, glob: str | None = None) -> tuple[PathFilter, str | None]:
-    """Like `path_filter`, also returning the exact file path `path` may name.
-
-    The caller checks whether that file exists; if so the search is scoped to it.
-    """
-    flt = path_filter(path, glob)
-    exact = None
-    if path and not _GLOB_CHARS.search(path) and path.strip() not in ("", "/", "."):
-        exact = normalize(path)
-    return flt, exact

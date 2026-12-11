@@ -60,3 +60,19 @@ def test_headings_can_be_turned_off_for_code():
     assert chunk_text(text)[0].heading == "setup"
     (chunk,) = chunk_text(text, headings=False)
     assert chunk.heading == "" and (chunk.start_line, chunk.end_line) == (1, 5)
+
+
+def test_heading_detection_is_linear_on_hostile_lines():
+    import time
+
+    text = "\n".join("#" + " " * 2300 for _ in range(300))
+    start = time.perf_counter()
+    chunk_text(text)
+    assert time.perf_counter() - start < 2.0  # was ~15 ms per line, quadratic in its length
+
+
+def test_overlap_never_exceeds_half_a_chunk():
+    text = "\n".join(f"line {i} of some text" for i in range(400))
+    chunks = chunk_text(text, target=100, hard_max=200)
+    assert sum(len(c.text) for c in chunks) < 2 * len(text)
+    assert chunk_text("# Title   \nbody\n")[0].heading == "Title"

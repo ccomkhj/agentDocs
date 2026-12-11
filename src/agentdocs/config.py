@@ -18,6 +18,26 @@ def _flag(name: str) -> bool:
     return (_env(name, "") or "").lower() in ("1", "true", "yes", "on")
 
 
+def _number(name: str, cast=int):
+    value = _env(name)
+    if value is None:
+        return None
+    try:
+        return cast(value) or None
+    except ValueError:
+        raise ValueError(f"AGENTDOCS_{name} must be a number, got {value!r}") from None
+
+
+def _min_similarity() -> float | None:
+    value = _env("MIN_SIMILARITY")
+    if value is None:
+        return None
+    try:
+        return float(value)  # 0 is meaningful here: it disables the cut-off
+    except ValueError:
+        raise ValueError(f"AGENTDOCS_MIN_SIMILARITY must be a number, got {value!r}") from None
+
+
 def _list(name: str) -> list[str] | None:
     return [v.strip() for v in (_env(name, "") or "").split(",") if v.strip()] or None
 
@@ -65,10 +85,10 @@ class Settings:
             "embeddings": _env("EMBEDDINGS"),
             "api_key": _env("API_KEY"),
             "read_only": _flag("READ_ONLY") or None,
-            "max_file_mb": int(_env("MAX_FILE_MB", "0") or 0) or None,
-            "chunk_size": int(_env("CHUNK_SIZE", "0") or 0) or None,
-            "workers": int(_env("WORKERS", "0") or 0) or None,
-            "min_similarity": float(_env("MIN_SIMILARITY")) if _env("MIN_SIMILARITY") else None,
+            "max_file_mb": _number("MAX_FILE_MB"),
+            "chunk_size": _number("CHUNK_SIZE"),
+            "workers": _number("WORKERS"),
+            "min_similarity": _min_similarity(),
             "allowed_hosts": _list("ALLOWED_HOSTS"),
             "cors_origins": _list("CORS_ORIGINS"),
         }

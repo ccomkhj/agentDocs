@@ -126,3 +126,26 @@ def test_weak_semantic_matches_are_dropped(tmp_path):
             return drive.search("feline", mode="semantic").hits
 
     assert top(0.0) and not top(0.999)
+
+
+def test_a_failing_embedder_is_not_retried_on_every_query(corpus, monkeypatch):
+    calls = []
+
+    class Down(Embedder):
+        id = corpus.engine.embedder.id
+
+        def embed_documents(self, texts):
+            raise RuntimeError("down")
+
+        def embed_query(self, text):
+            calls.append(text)
+            raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(corpus.engine, "embedder", Down())
+    for _ in range(3):
+        res = corpus.search("refund")
+        assert res.mode == "keyword" and "connection refused" in res.note and res.hits
+    assert len(calls) == 1  # the next attempts wait for the retry window
+    corpus.engine._embed_down_until = 0
+    corpus.search("refund")
+    assert len(calls) == 2

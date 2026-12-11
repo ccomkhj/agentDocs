@@ -215,7 +215,7 @@ def test_iter_text_prefilter_is_safe_for_non_ascii_and_wildcards(index, ws):
         return [p for p, _ in index.iter_text(ws, PathFilter(), list(literals))]
 
     assert "/upper.txt" in got("café est")  # must hold whatever the database locale folds
-    assert got("검색을") == ["/ko.txt"]
+    assert "/ko.txt" in got("검색을")  # (not narrowed down if the locale is plain "C")
     assert got("100% sure") == ["/like.txt"]
     assert got("snake_case") == ["/like.txt"]
     assert got(r"back\slash") == ["/like.txt"]

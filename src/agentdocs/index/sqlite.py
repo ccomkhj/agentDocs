@@ -10,7 +10,6 @@ processes. Beyond one node, switch `AGENTDOCS_DATABASE_URL` to PostgreSQL.
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
 import re
@@ -20,6 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import numpy as np
+import regex
 
 from ..errors import Conflict, NotFound
 from ..models import (
@@ -33,11 +33,13 @@ from ..models import (
     split_lines,
 )
 from ..paths import prefix_upper_bound
-from .base import Index, query_terms
+from .base import Index, has_odd_case, query_terms
 
+# Ids are AUTOINCREMENT: an id is never handed out twice, so a reader that
+# holds one across statements can never be shown another file's rows.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
-    id           INTEGER PRIMARY KEY,
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
     workspace    TEXT NOT NULL,
     path         TEXT NOT NULL,
     size         INTEGER NOT NULL,
@@ -54,11 +56,12 @@ CREATE TABLE IF NOT EXISTS files (
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL,
     metadata     TEXT NOT NULL DEFAULT '{}',
+    odd_case     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (workspace, path)
 );
 CREATE INDEX IF NOT EXISTS files_status ON files (status) WHERE status != 'ready';
 CREATE TABLE IF NOT EXISTS chunks (
-    id         INTEGER PRIMARY KEY,
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id    INTEGER NOT NULL,
     ord        INTEGER NOT NULL,
     start_line INTEGER NOT NULL,
@@ -97,13 +100,22 @@ _BM25 = "bm25(chunks_fts, 1.0, 0.5, 1.5, 0.0)"  # text, heading, path, ws
 _LIKE_WILDCARDS = re.compile(r"[%_]")
 
 
+_MAX_IDLE = 8  # pooled connections kept open between requests
+_REGEXP_TIMEOUT = 0.2  # seconds per path; glob regexes can backtrack badly
+
+
 @functools.lru_cache(maxsize=256)
-def _compile(pattern: str) -> re.Pattern:
-    return re.compile(pattern)
+def _compile(pattern: str) -> regex.Pattern:
+    return regex.compile(pattern)
 
 
 def _regexp(pattern: str, value: str | None) -> bool:
-    return value is not None and _compile(pattern).search(value) is not None
+    if value is None:
+        return False
+    try:
+        return _compile(pattern).search(value, timeout=_REGEXP_TIMEOUT) is not None
+    except TimeoutError:
+        return False
 
 
 def _record(row: sqlite3.Row | tuple) -> FileRecord:
@@ -121,9 +133,9 @@ class SqliteIndex(Index):
     def __init__(self, path: str):
         self.path = path
         self._memory = path == ":memory:"
-        self._local = threading.local()
-        self._all: list[sqlite3.Connection] = []
-        self._lock = threading.RLock()  # guards _all, the vector cache and (in-memory) the DB
+        self._idle: list[sqlite3.Connection] = []
+        self._closed = False
+        self._lock = threading.RLock()  # guards _idle, the vector cache and (in-memory) the DB
         self._vcache: dict[tuple[str, str], tuple[int, np.ndarray, np.ndarray, np.ndarray]] = {}
         self._shared = self._connect() if self._memory else None
         with self._write() as c:
@@ -137,28 +149,19 @@ class SqliteIndex(Index):
                         break
                     except sqlite3.OperationalError:
                         continue
+            if "odd_case" not in {r[1] for r in c.execute("PRAGMA table_info(files)")}:
+                c.execute("ALTER TABLE files ADD COLUMN odd_case INTEGER NOT NULL DEFAULT 0")
 
     # -- connections -------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(
-            self.path, timeout=30, isolation_level=None, check_same_thread=not self._memory
-        )
+        # Connections are pooled and used by one thread at a time.
+        conn = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
         conn.execute("PRAGMA foreign_keys = OFF")
         if not self._memory:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA busy_timeout = 30000")
         conn.create_function("regexp", 2, _regexp, deterministic=True)
-        with self._lock:
-            self._all.append(conn)
-        return conn
-
-    def _conn(self) -> sqlite3.Connection:
-        if self._shared is not None:
-            return self._shared
-        conn = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = self._local.conn = self._connect()
         return conn
 
     @contextmanager
@@ -166,8 +169,19 @@ class SqliteIndex(Index):
         if self._shared is not None:
             with self._lock:
                 yield self._shared
-        else:
-            yield self._conn()
+            return
+        with self._lock:
+            conn = self._idle.pop() if self._idle else None
+        conn = conn or self._connect()
+        try:
+            yield conn
+        finally:
+            with self._lock:
+                keep = not self._closed and len(self._idle) < _MAX_IDLE
+                if keep:
+                    self._idle.append(conn)
+            if not keep:
+                conn.close()
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
@@ -182,14 +196,12 @@ class SqliteIndex(Index):
 
     def close(self) -> None:
         with self._lock:
-            for conn in self._all:
-                # Connections opened by other threads refuse to close from here;
-                # they are released when their thread ends.
-                with contextlib.suppress(sqlite3.Error):
+            self._closed = True
+            for conn in [*self._idle, self._shared]:
+                if conn is not None:
                     conn.close()
-            self._all.clear()
+            self._idle.clear()
             self._shared = None
-            self._local = threading.local()
 
     # -- helpers -----------------------------------------------------------
     @staticmethod
@@ -222,13 +234,15 @@ class SqliteIndex(Index):
         return sql, args
 
     # -- files -------------------------------------------------------------
-    def put_file(self, workspace: str, rec: FileRecord) -> FileRecord | None:
+    def put_file(self, workspace, rec, *, expect_version=None) -> FileRecord | None:
         with self._write() as c:
             row = c.execute(
                 f"SELECT id, {_FILE_COLS} FROM files WHERE workspace = ? AND path = ?",
                 (workspace, rec.path),
             ).fetchone()
             old = None
+            if expect_version is not None and (not row or row[12] != expect_version):
+                raise Conflict(f"{rec.path} was changed by someone else; read it again and retry")
             if row:
                 old = _record(row[1:])
                 rec.version, rec.created_at = old.version + 1, old.created_at
@@ -236,7 +250,7 @@ class SqliteIndex(Index):
                 c.execute(
                     "UPDATE files SET size = ?, sha256 = ?, content_type = ?, blob_key = ?, "
                     "kind = ?, status = ?, error = ?, lines = NULL, chunks = 0, embedder = NULL, "
-                    "version = ?, updated_at = ?, metadata = ? WHERE id = ?",
+                    "odd_case = 0, version = ?, updated_at = ?, metadata = ? WHERE id = ?",
                     (rec.size, rec.sha256, rec.content_type, rec.blob_key, rec.kind, rec.status,
                      rec.error, rec.version, rec.updated_at, json.dumps(rec.metadata), row[0]),
                 )  # fmt: skip
@@ -285,9 +299,9 @@ class SqliteIndex(Index):
                 )
             c.execute(
                 "UPDATE files SET kind = ?, status = ?, error = ?, lines = ?, chunks = ?, "
-                "embedder = ? WHERE id = ?",
+                "embedder = ?, odd_case = ? WHERE id = ?",
                 (kind, status, error, lines, len(chunks),
-                 embedder if vectors is not None else None, file_id),
+                 embedder if vectors is not None else None, int(has_odd_case(text)), file_id),
             )  # fmt: skip
             self._bump(c, workspace)
             return True
@@ -412,6 +426,27 @@ class SqliteIndex(Index):
             out = c.execute(f"SELECT {_FILE_COLS} FROM files WHERE id = ?", (row[0],)).fetchone()
             return _record(out)
 
+    def move_dir(self, workspace, src, dst) -> int:
+        with self._write() as c:
+            try:
+                moved = c.execute(
+                    "UPDATE files SET path = ? || substr(path, ?) "
+                    "WHERE workspace = ? AND path >= ? AND path < ?",
+                    (dst, len(src) + 1, workspace, src + "/", prefix_upper_bound(src + "/")),
+                ).rowcount
+            except sqlite3.IntegrityError:
+                raise Conflict(f"a file already exists under {dst}") from None
+            if moved:
+                c.execute(
+                    "UPDATE chunks_fts SET path = (SELECT f.path FROM chunks c "
+                    "JOIN files f ON f.id = c.file_id WHERE c.id = chunks_fts.rowid) "
+                    "WHERE rowid IN (SELECT c.id FROM chunks c JOIN files f ON f.id = c.file_id "
+                    "WHERE f.workspace = ? AND f.path >= ? AND f.path < ?)",
+                    (workspace, dst + "/", prefix_upper_bound(dst + "/")),
+                )
+                self._bump(c, workspace)
+            return moved
+
     # -- retrieval ---------------------------------------------------------
     @staticmethod
     def _match_expr(workspace: str, query: str) -> str | None:
@@ -483,32 +518,46 @@ class SqliteIndex(Index):
             for r in c.execute(
                 "SELECT c.id, f.path, c.start_line, c.end_line, x.text, x.heading "
                 "FROM chunks c JOIN files f ON f.id = c.file_id "
-                f"JOIN chunks_fts x ON x.rowid = c.id WHERE c.id IN ({marks})",
-                [int(ids[i]) for i in top],
+                f"JOIN chunks_fts x ON x.rowid = c.id WHERE c.id IN ({marks}) AND f.workspace = ?",
+                [*(int(ids[i]) for i in top), workspace],
             ):
                 by_id[r[0]] = r
         return [
             ChunkHit(*by_id[int(ids[i])], float(scores[i])) for i in top if int(ids[i]) in by_id
         ]
 
-    def iter_text(self, workspace, flt, literals=None) -> Iterator[tuple[str, str]]:
+    def iter_text(self, workspace, flt, literals=None, *, odd_case=False):
         where, args = self._where(workspace, flt)
         likes = []
         for lit in literals or []:
             # `%` and `_` are LIKE wildcards; search for the plain runs between them.
             likes += [p for p in _LIKE_WILDCARDS.split(lit) if len(p) >= 3]
-        sql = "SELECT f.id, f.path FROM files f"
-        if likes:
-            sql += " JOIN file_text t ON t.rowid = f.id"
-            where += "".join(" AND t.text LIKE ?" for _ in likes)
-            args += [f"%{p}%" for p in likes]
-        else:
-            where += " AND f.lines IS NOT NULL"
         with self._read() as c:
-            candidates = c.execute(f"{sql} WHERE {where} ORDER BY f.path", args).fetchall()
+            if likes:
+                candidates = c.execute(
+                    f"SELECT f.id, f.path FROM files f JOIN file_text t ON t.rowid = f.id "
+                    f"WHERE {where}{' AND t.text LIKE ?' * len(likes)}",
+                    [*args, *(f"%{p}%" for p in likes)],
+                ).fetchall()
+                if odd_case:
+                    candidates += c.execute(
+                        f"SELECT f.id, f.path FROM files f WHERE {where} AND f.odd_case = 1", args
+                    ).fetchall()
+                candidates = sorted(set(candidates), key=lambda r: r[1])
+            else:
+                candidates = c.execute(
+                    f"SELECT f.id, f.path FROM files f WHERE {where} AND f.lines IS NOT NULL "
+                    "ORDER BY f.path",
+                    args,
+                ).fetchall()
         for file_id, path in candidates:
             with self._read() as c:
-                row = c.execute("SELECT text FROM file_text WHERE rowid = ?", (file_id,)).fetchone()
+                # Re-check the owner: the file may be gone or renamed by now.
+                row = c.execute(
+                    "SELECT t.text FROM files f JOIN file_text t ON t.rowid = f.id "
+                    "WHERE f.id = ? AND f.workspace = ? AND f.path = ?",
+                    (file_id, workspace, path),
+                ).fetchone()
             if row:
                 yield path, row[0]
 

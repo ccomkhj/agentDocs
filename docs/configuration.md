@@ -12,7 +12,7 @@ and set through environment variables (most also exist as CLI flags; run
 | `AGENTDOCS_S3_ENDPOINT` | (AWS) | Endpoint for S3-compatible stores (R2, MinIO, GCS). `AWS_ENDPOINT_URL` also works. Credentials come from the usual AWS variables or instance role. |
 | `AGENTDOCS_EMBEDDINGS` | `model2vec:minishlab/potion-retrieval-32M` | `provider[:model]`, see below. |
 | `AGENTDOCS_API_KEY` | (unset) | Root API key. Unset means open mode, localhost only. |
-| `AGENTDOCS_ALLOWED_HOSTS` | (unset) | Comma-separated extra `Host` values accepted in open mode, or `*`. |
+| `AGENTDOCS_ALLOWED_HOSTS` | (unset) | Open mode normally serves only requests from this machine addressed to `localhost`. This comma-separated list (or `*`) names further `Host` values to accept from **any** client. A `Host` header is easy to forge, so use it only on ports that are not reachable by others (e.g. a container port published on `127.0.0.1`). |
 | `AGENTDOCS_READ_ONLY` | `false` | Reject every write and hide the write tools from agents. |
 | `AGENTDOCS_HOST` / `AGENTDOCS_PORT` | `127.0.0.1` / `8321` | Bind address of `agentdocs serve`. |
 | `AGENTDOCS_MAX_FILE_MB` | `100` | Upload size limit. |

@@ -302,3 +302,92 @@ def test_code_comments_are_not_headings(drive):
     by_path = {h.path: h for h in drive.search("deploy settings guide", mode="keyword").hits}
     assert by_path["/deploy.py"].heading == "" and by_path["/config.yaml"].heading == ""
     assert by_path["/guide.md"].heading == "Guide"
+
+
+def test_directory_moves_need_a_free_destination(drive):
+    drive.write("/a/b/c/1.txt", "one")
+    drive.write("/a/b/d.txt", "two")
+    drive.write("/a/c", "a file named c")
+    with pytest.raises(Conflict):  # would put the directory /a/c next to the file /a/c
+        drive.move("/a/b", "/a")
+    drive.write("/dst/existing.txt", "x")
+    with pytest.raises(Conflict):
+        drive.move("/a/b", "/dst")
+    assert drive.move("/a/b", "/dst/b") == 2
+    assert sorted(f.path for f in drive.glob("**")) == [
+        "/a/c", "/dst/b/c/1.txt", "/dst/b/d.txt", "/dst/existing.txt"]  # fmt: skip
+
+
+def test_names_with_glob_characters_are_literal_scopes(drive):
+    drive.write("/app/[id]/page.tsx", "export default function Page() {}\n")
+    drive.write("/app/i/page.tsx", "export default function Other() {}\n")
+    drive.write("/notes/todo [draft].md", "# Draft\nfunction words\n")
+    assert list(drive.grep("function", path="/app/[id]").counts) == ["/app/[id]/page.tsx"]
+    assert list(drive.grep("function", path="/app/[id]/page.tsx").counts) == ["/app/[id]/page.tsx"]
+    assert [f.path for f in drive.glob("*.tsx", "/app/[id]")] == ["/app/[id]/page.tsx"]
+    hits = drive.search("function", path="/notes/todo [draft].md", mode="keyword").hits
+    assert [h.path for h in hits] == ["/notes/todo [draft].md"]
+    # A glob handed over as the path still works when nothing is stored under that name.
+    assert sorted(drive.grep("function", path="/app/*/page.tsx").counts) == [
+        "/app/[id]/page.tsx", "/app/i/page.tsx"]  # fmt: skip
+    with pytest.raises(InvalidRequest):
+        drive.glob("[z-a]")
+
+
+def test_unsafe_file_names_are_rejected(drive):
+    for bad in ("/esc\x1b[2J.txt", "/rtl\u202etxt.exe", "/dir/\U0010ffffhidden.txt"):
+        with pytest.raises(InvalidPath):
+            drive.write(bad, "x")
+
+
+def test_edit_refuses_to_overwrite_a_concurrent_change(drive, monkeypatch):
+    drive.write("/config.ini", "a=1\nb=1\n")
+    real = drive._index.get_text
+
+    def get_text_then_someone_else_writes(workspace, path):
+        text = real(workspace, path)
+        monkeypatch.setattr(drive._index, "get_text", real)
+        drive.write("/config.ini", "a=1\nb=2\n")  # lands between our read and our write
+        return text
+
+    monkeypatch.setattr(drive._index, "get_text", get_text_then_someone_else_writes)
+    with pytest.raises(Conflict, match="changed by someone else"):
+        drive.edit("/config.ini", "a=1", "a=2")
+    assert drive.read_bytes("/config.ini") == b"a=1\nb=2\n"
+    assert drive.edit("/config.ini", "a=1", "a=2").version == 3
+    with pytest.raises(Conflict):
+        drive.put("/config.ini", b"x", expect_version=1)
+
+
+def test_a_download_in_flight_survives_a_replace(drive):
+    drive.write("/big.txt", "version one")
+    _, stream = drive.download("/big.txt")
+    drive.write("/big.txt", "version two")
+    assert b"".join(stream) == b"version one"
+
+
+def test_resume_drains_every_pending_file(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    with Engine(settings, embedder=None) as engine:
+        drive = engine.drive()
+        monkeypatch.setattr(engine, "_process", lambda *a, **k: None)  # "the process died"
+        for i in range(7):
+            drive.write(f"/f{i}.txt", f"file {i}")
+        assert drive.stats()["pending"] == 7
+    with Engine(settings, embedder=None) as engine:
+        real = engine.index.pending_files
+        monkeypatch.setattr(engine.index, "pending_files", lambda limit=1000: real(3))
+        engine.resume()
+        deadline = time.time() + 10
+        while engine.drive().stats()["pending"] and time.time() < deadline:
+            time.sleep(0.02)
+        assert engine.drive().stats()["pending"] == 0
+        assert engine.drive().read("/f6.txt").lines == ["file 6"]
+
+
+def test_a_missing_blob_fails_the_file_instead_of_leaving_it_pending(drive):
+    rec = drive.write("/gone.txt", "hello")
+    drive._blobs.delete(rec.blob_key)
+    drive.engine._process_stored(drive.workspace, "/gone.txt")
+    rec = drive.stat("/gone.txt")
+    assert rec.status == FAILED and "missing" in rec.error

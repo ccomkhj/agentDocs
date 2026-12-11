@@ -29,11 +29,11 @@ from ..models import (
     split_lines,
 )
 from ..paths import prefix_upper_bound
-from .base import Index, query_terms
+from .base import Index, has_odd_case, query_terms
 
 # Notes on the schema:
 # - `COLLATE "C"` compares bytewise, so `path >= p AND path < upper_bound(p)` is
-#   an index range scan in every database locale, and ILIKE folds ASCII only.
+#   an index range scan in every database locale, and `lower()` folds ASCII only.
 # - The `agentdocs` text search configuration is `english` minus the stop word
 #   list: everything is stemmed and indexed, as with SQLite's porter tokenizer.
 # - Ranking reads the `tsv` of every matching chunk and vector search reads every
@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS files (
     created_at   DOUBLE PRECISION NOT NULL,
     updated_at   DOUBLE PRECISION NOT NULL,
     metadata     JSONB NOT NULL DEFAULT '{}',
+    odd_case     BOOLEAN NOT NULL DEFAULT false,
     UNIQUE (workspace, path)
 );
 CREATE INDEX IF NOT EXISTS files_status ON files (status) WHERE status <> 'ready';
@@ -107,7 +108,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at   DOUBLE PRECISION NOT NULL,
     last_used_at DOUBLE PRECISION
 );
-CREATE INDEX IF NOT EXISTS file_text_trgm ON file_text USING gin (text gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS file_text_trgm ON file_text USING gin (lower(text) gin_trgm_ops);
 """
 _SCHEMA_LAST = "file_text_trgm"  # created last, in the same transaction as the rest
 _SCHEMA_LOCK = 0x6167646F6373  # "agdocs": advisory lock serializing concurrent schema creation
@@ -126,12 +127,14 @@ _BATCH_FILES, _BATCH_BYTES = 64, 4 << 20  # texts iter_text fetches per round tr
 
 
 def _words(expr: str) -> str:
-    """SQL turning ASCII punctuation into spaces.
+    """SQL turning ASCII punctuation into spaces (and ASCII letters to lower case).
 
     Otherwise the text search parser keeps `foo/bar.py`, `a@b.c`, `1.2` or
     `/reports/q3-budget.md` as single tokens and their parts are not findable.
+    Lower-casing here keeps ASCII words out of the database locale's hands.
     """
-    return f"translate({expr}, {_PUNCT}, repeat(' ', {len(string.punctuation)}))"
+    lowered = f'lower({expr} COLLATE "C")'
+    return f"translate({lowered}, {_PUNCT}, repeat(' ', {len(string.punctuation)}))"
 
 
 def _tsv(path: str, heading: str, text: str) -> str:
@@ -161,9 +164,10 @@ def _record(row: tuple) -> FileRecord:
 
 
 def _like_patterns(literals: list[str] | None, wide: bool) -> list[str]:
-    """`ILIKE` patterns that every text containing all `literals` matches.
+    """`LIKE` patterns that `lower(text)` of every text containing all `literals` matches.
 
-    `file_text.text` folds ASCII case only (`COLLATE "C"`), so literals are cut
+    The index holds `lower(text)` with ASCII-only folding (`COLLATE "C"`), the
+    one folding that is the same in every database locale, so literals are cut
     at non-ASCII cased letters. A piece is used if pg_trgm can take a trigram
     from it, i.e. it has three alphanumerics in a row (non-ASCII ones count only
     if `wide`); any other pattern would make the index return every row.
@@ -172,7 +176,7 @@ def _like_patterns(literals: list[str] | None, wide: bool) -> list[str]:
     out = []
     for lit in literals or []:
         cut = "".join(c if c.isascii() or c.lower() == c.upper() else "\n" for c in lit)
-        for piece in cut.split("\n"):
+        for piece in cut.lower().split("\n"):
             if trigram.search(piece):
                 out.append("%" + re.sub(r"([\\%_])", r"\\\1", piece) + "%")
     return out
@@ -193,18 +197,32 @@ class PostgresIndex(Index):
             ) from e
         self._jsonb, self._unique_violation = Jsonb, psycopg.errors.UniqueViolation
         with psycopg.connect(url, autocommit=True) as conn:
-            self._create_schema(conn)
-            # pg_trgm follows the database locale. Where that does not lower-case ASCII
-            # the usual way (Turkic locales) the grep prefilter is unsafe; where it does
-            # not know non-ASCII letters (the C locale) it cannot index them.
-            self._trgm_ok, self._trgm_wide = conn.execute(
-                "SELECT lower('AEIOU') = 'aeiou', show_trgm('\uac00\uac01\uac02') <> '{}'"
-            ).fetchone()
+            try:
+                self._create_schema(conn)
+            except (psycopg.errors.FeatureNotSupported, psycopg.errors.InsufficientPrivilege) as e:
+                raise RuntimeError(
+                    f"cannot set up the PostgreSQL schema ({str(e).splitlines()[0]}): the "
+                    "`vector` (pgvector) and `pg_trgm` extensions must be installed, and created "
+                    "by a superuser if this role may not; see docs/postgres.md"
+                ) from e
+            # Whether pg_trgm indexes non-ASCII letters depends on the database locale.
+            self._trgm_wide = conn.execute(
+                "SELECT show_trgm('\uac00\uac01\uac02') <> '{}'"
+            ).fetchone()[0]
+
+        def configure(conn) -> None:
+            # The write paths rely on READ COMMITTED: a writer that waited for a row
+            # lock sees what the transaction it waited for has committed.
+            conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
+            register_vector(conn)  # numpy arrays <-> `vector`
+
         size = pool_size or int(os.environ.get("AGENTDOCS_PG_POOL_SIZE") or 10)
         # Autocommit: reads are single statements, writes open explicit transactions.
+        # No server-side prepared statements: their generic plans cannot know how
+        # selective a tsquery or a path range is and were up to 80x slower.
         self._pool = ConnectionPool(
-            url, min_size=1, max_size=size, kwargs={"autocommit": True},
-            configure=register_vector, name="agentdocs", open=True,
+            url, min_size=1, max_size=size, configure=configure, name="agentdocs", open=True,
+            kwargs={"autocommit": True, "prepare_threshold": None},
         )  # fmt: skip
 
     @staticmethod
@@ -267,7 +285,7 @@ class PostgresIndex(Index):
             c.execute(f"DELETE FROM {table} WHERE file_id = %s", (file_id,))
 
     # -- files -------------------------------------------------------------
-    def put_file(self, workspace: str, rec: FileRecord) -> FileRecord | None:
+    def put_file(self, workspace, rec, *, expect_version=None) -> FileRecord | None:
         meta = self._jsonb(rec.metadata)
         with self._write() as c:
             while True:
@@ -276,6 +294,10 @@ class PostgresIndex(Index):
                     "FOR UPDATE",
                     (workspace, rec.path),
                 ).fetchone()
+                if expect_version is not None and (not row or row[12] != expect_version):
+                    raise Conflict(
+                        f"{rec.path} was changed by someone else; read it again and retry"
+                    )
                 if row:
                     old = _record(row[1:])
                     rec.version, rec.created_at = old.version + 1, old.created_at
@@ -283,8 +305,8 @@ class PostgresIndex(Index):
                     c.execute(
                         "UPDATE files SET size = %s, sha256 = %s, content_type = %s, "
                         "blob_key = %s, kind = %s, status = %s, error = %s, lines = NULL, "
-                        "chunks = 0, embedder = NULL, version = %s, updated_at = %s, "
-                        "metadata = %s WHERE id = %s",
+                        "chunks = 0, embedder = NULL, odd_case = false, version = %s, "
+                        "updated_at = %s, metadata = %s WHERE id = %s",
                         (rec.size, rec.sha256, rec.content_type, rec.blob_key, rec.kind,
                          rec.status, rec.error, rec.version, rec.updated_at, meta, row[0]),
                     )  # fmt: skip
@@ -331,9 +353,9 @@ class PostgresIndex(Index):
                 self._put_vectors(c, file_id, [ch.ord for ch in chunks], vectors)
             c.execute(
                 "UPDATE files SET kind = %s, status = %s, error = %s, lines = %s, chunks = %s, "
-                "embedder = %s WHERE id = %s",
+                "embedder = %s, odd_case = %s WHERE id = %s",
                 (kind, status, error and _clean(error), lines, len(chunks),
-                 embedder if vectors is not None else None, file_id),
+                 embedder if vectors is not None else None, has_odd_case(text), file_id),
             )  # fmt: skip
             return True
 
@@ -443,6 +465,24 @@ class PostgresIndex(Index):
             )
             return _record(row)
 
+    def move_dir(self, workspace, src, dst) -> int:
+        with self._write() as c:
+            try:
+                ids = c.execute(
+                    "UPDATE files SET path = %s || substr(path, %s) "
+                    "WHERE workspace = %s AND path >= %s AND path < %s RETURNING id",
+                    (dst, len(src) + 1, workspace, src + "/", prefix_upper_bound(src + "/")),
+                ).fetchall()
+            except self._unique_violation:
+                raise Conflict(f"a file already exists under {dst}") from None
+            if ids:
+                c.execute(  # the path is part of every chunk's search vector
+                    f"UPDATE chunks c SET tsv = {_tsv('f.path', 'c.heading', 'c.text')} "
+                    "FROM files f WHERE f.id = c.file_id AND f.id = ANY(%s)",
+                    ([i for (i,) in ids],),
+                )
+            return len(ids)
+
     # -- retrieval ---------------------------------------------------------
     @staticmethod
     def _tsqueries(conn, query: str) -> list[str]:
@@ -457,6 +497,8 @@ class PostgresIndex(Index):
         # Prefix-match non-ASCII words: no stemmer or segmenter here knows them.
         terms = [(f"'{w}':*", "prefix") if not w.isascii() else (w, "word") for w in words]
         terms += [(p, "phrase") for p in phrases]
+        if not terms:
+            return []
         rows = conn.execute(
             "SELECT CASE kind WHEN 'word' THEN phraseto_tsquery('english', x) "
             "                 WHEN 'prefix' THEN to_tsquery('agentdocs', x) "
@@ -523,18 +565,18 @@ class PostgresIndex(Index):
         )
         return [ChunkHit(*r) for r in rows]
 
-    def iter_text(self, workspace, flt, literals=None) -> Iterator[tuple[str, str]]:
+    def iter_text(self, workspace, flt, literals=None, *, odd_case=False):
         """Stream texts in path order; no transaction or connection is held between yields."""
         where, args = self._where(workspace, flt)
-        patterns = _like_patterns(literals, self._trgm_wide) if self._trgm_ok else []
+        patterns = _like_patterns(literals, self._trgm_wide)
         if patterns:
             with self._write() as c:
-                # The planner ignores the cost of de-TOASTing a text to evaluate ILIKE and
+                # The planner ignores the cost of de-TOASTing a text to evaluate LIKE and
                 # would rather read every text than use the trigram index: leave it no
                 # choice. The LIMIT bounds the work when the literals are common.
                 c.execute("SET LOCAL enable_seqscan = off")
                 c.execute("SET LOCAL enable_indexscan = off")
-                likes = " AND ".join(["text ILIKE %s"] * len(patterns))
+                likes = " AND ".join(["lower(text) LIKE %s"] * len(patterns))
                 ids = c.execute(
                     f"SELECT file_id FROM file_text WHERE {likes} LIMIT %s", (*patterns, _PAGE + 1)
                 ).fetchall()
@@ -542,8 +584,9 @@ class PostgresIndex(Index):
                 yield from self._texts(
                     self._query(
                         "SELECT f.id, f.path, f.size FROM files f "
-                        f"WHERE f.id = ANY(%s) AND {where} ORDER BY f.path",
-                        ([i for (i,) in ids], *args),
+                        f"WHERE (f.id = ANY(%s) OR (%s AND f.odd_case)) AND {where} "
+                        "ORDER BY f.path",
+                        ([i for (i,) in ids], odd_case, *args),
                     )
                 )
                 return

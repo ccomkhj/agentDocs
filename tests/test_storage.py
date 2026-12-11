@@ -83,3 +83,13 @@ def test_engine_on_s3(tmp_path, monkeypatch):
             d.write("/a.md", "v2")
             d.delete("/a.md")
             assert "Contents" not in s3.list_objects_v2(Bucket="drive")
+
+
+def test_stream_fails_at_once_for_a_missing_blob_and_outlives_a_delete(store):
+    with pytest.raises(KeyError):
+        store.stream("ws/ab/never-stored")
+    store.put("ws/ab/k", b"abc" * 1000)
+    stream = store.stream("ws/ab/k", chunk_size=1000)
+    if isinstance(store, LocalBlobStore):
+        store.delete("ws/ab/k")
+    assert b"".join(stream) == b"abc" * 1000

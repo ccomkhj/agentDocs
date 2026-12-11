@@ -365,3 +365,62 @@ def test_query_terms():
     assert query_terms('"to be"') == ([], ["to be"])
     assert query_terms("  ") == ([], [])
     assert len(query_terms(" ".join(f"w{i}" for i in range(100)))[0]) == 32
+
+
+def test_move_dir_is_atomic(index, ws):
+    add(index, ws, "/src/a.txt", "needle one", [unit(1, 0, 0, 0)])
+    add(index, ws, "/src/deep/b.txt", "needle two")
+    add(index, ws, "/srcx.txt", "not part of the directory")
+    add(index, ws, "/taken/deep/b.txt", "already here")
+    with pytest.raises(Conflict):
+        index.move_dir(ws, "/src", "/taken")
+    assert index.get_file(ws, "/src/a.txt") and index.get_file(ws, "/taken/a.txt") is None
+    assert index.move_dir(ws, "/src", "/dst/new") == 2
+    assert [f.path for f in index.list_files(ws, PathFilter(prefix="/dst/"))] == [
+        "/dst/new/a.txt", "/dst/new/deep/b.txt"]  # fmt: skip
+    assert index.get_file(ws, "/srcx.txt") and index.get_text(ws, "/dst/new/a.txt") == "needle one"
+    assert sorted(h.path for h in index.search_keyword(ws, "needle", PathFilter(), 5)) == [
+        "/dst/new/a.txt", "/dst/new/deep/b.txt"]  # fmt: skip
+    assert [h.path for h in index.search_keyword(ws, "new", PathFilter(), 5)]  # path is indexed
+    assert [h.path for h in index.search_vector(ws, unit(1, 0, 0, 0), EMB, PathFilter(), 5)] == [
+        "/dst/new/a.txt"]  # fmt: skip
+    assert index.move_dir(ws, "/nothing", "/x") == 0
+
+
+def test_put_file_expect_version(index, ws):
+    add(index, ws, "/a.txt", "v1")
+    with pytest.raises(Conflict):
+        index.put_file(ws, rec("/a.txt"), expect_version=7)
+    with pytest.raises(Conflict):
+        index.put_file(ws, rec("/missing.txt"), expect_version=1)
+    assert index.get_text(ws, "/a.txt") == "v1"  # a refused write changes nothing
+    index.put_file(ws, rec("/a.txt"), expect_version=1)
+    assert index.get_file(ws, "/a.txt").version == 2
+
+
+def test_iter_text_odd_case_files_are_always_candidates(index, ws):
+    add(index, ws, "/plain.txt", "the secret plan")
+    add(index, ws, "/long-s.txt", "the \u017fecret plan")  # matches /secret/i, not LIKE
+    add(index, ws, "/other.txt", "nothing to see")
+
+    def paths_for(**kw):
+        return [p for p, _ in index.iter_text(ws, PathFilter(), ["secret"], **kw)]
+
+    assert paths_for() == ["/plain.txt"]
+    assert paths_for(odd_case=True) == ["/long-s.txt", "/plain.txt"]
+    index.put_file(ws, rec("/long-s.txt"))  # replaced: the flag goes with the old text
+    assert paths_for(odd_case=True) == ["/plain.txt"]
+
+
+def test_readers_never_see_another_workspace(index, ws):
+    """An id freed by one workspace must not resurface with another's content."""
+    other = ws + "x"
+    add(index, ws, "/a1.txt", "alpha one")
+    add(index, ws, "/zz-last.txt", "alpha last")
+    it = index.iter_text(ws, PathFilter())
+    assert next(it) == ("/a1.txt", "alpha one")
+    index.delete_file(ws, "/zz-last.txt")
+    add(index, other, "/secret.txt", "TENANT-B SECRET", [unit(1, 0, 0, 0)])
+    # A backend may still serve the deleted file from the batch it had fetched.
+    assert all(text == "alpha last" for _, text in it)
+    assert index.search_vector(ws, unit(1, 0, 0, 0), EMB, PathFilter(), 5) == []

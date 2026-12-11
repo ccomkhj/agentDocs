@@ -28,9 +28,15 @@ class _Context:
     """Lazily opens whatever the command needs: a local engine or a remote client."""
 
     def __init__(self, data_dir, url, api_key, workspace, embeddings):
-        self.settings = Settings.from_env(data_dir=data_dir, embeddings=embeddings)
+        try:
+            # --api-key is the key to send with --url and, for `serve`, the key to require.
+            self.settings = Settings.from_env(
+                data_dir=data_dir, embeddings=embeddings, api_key=api_key
+            )
+        except ValueError as e:
+            raise click.UsageError(str(e)) from None
         self.url = url
-        self.api_key = api_key or self.settings.api_key
+        self.api_key = self.settings.api_key
         self.workspace = workspace
         self._engine = None
 
@@ -39,7 +45,10 @@ class _Context:
         if self._engine is None:
             from .service import Engine
 
-            self._engine = Engine(self.settings)
+            try:
+                self._engine = Engine(self.settings)
+            except ValueError as e:  # e.g. an unknown embeddings provider
+                raise click.UsageError(str(e)) from None
         return self._engine
 
     def client(self):
@@ -78,7 +87,11 @@ class _Group(click.Group):
     envvar="AGENTDOCS_URL",
     help="Talk to a remote agentDocs server instead of the local data directory.",
 )
-@click.option("--api-key", envvar="AGENTDOCS_API_KEY", help="API key for --url.")
+@click.option(
+    "--api-key",
+    envvar="AGENTDOCS_API_KEY",
+    help="API key to send with --url, or for `serve` the root key to require.",
+)
 @click.option(
     "--workspace", "-w", envvar="AGENTDOCS_WORKSPACE", help="Workspace [default: default]."
 )
@@ -118,7 +131,10 @@ def serve(obj: _Context, host, port):  # fmt: skip
     from .api import create_app
 
     settings = obj.settings
-    app = create_app(settings)
+    try:
+        app = create_app(settings)
+    except ValueError as e:
+        raise click.UsageError(str(e)) from None
     local = host in ("127.0.0.1", "localhost", "::1")
     shown = "localhost" if local or host == "0.0.0.0" else host
     base = f"http://{shown}:{port}"
@@ -132,7 +148,9 @@ def serve(obj: _Context, host, port):  # fmt: skip
         f"  Embeddings {settings.embeddings}",
     ]
     if app.state.auth.open:
-        lines.append("  Auth       open (localhost only). Set AGENTDOCS_API_KEY to serve remotely.")
+        lines.append(
+            "  Auth       open (this machine only). Set AGENTDOCS_API_KEY to serve remotely."
+        )
     else:
         lines.append("  Auth       API key required")
     click.echo("\n".join(lines), err=True)

@@ -25,6 +25,16 @@ docs.example.com {
 
 Then connect agents to `https://docs.example.com/mcp` with the key.
 
+The web UI's writes are checked against the request's origin, so the proxy
+must pass the public host name on. Caddy does; with nginx add
+`proxy_set_header Host $host;` (or `X-Forwarded-Host`).
+
+In a container every client looks remote, so a keyless server refuses all
+requests unless `AGENTDOCS_ALLOWED_HOSTS` names the `Host` values to trust. The
+bundled compose file sets `localhost,127.0.0.1` and publishes the port on
+`127.0.0.1` only; set `AGENTDOCS_API_KEY` and `AGENTDOCS_BIND=0.0.0.0` to serve
+other machines.
+
 **Backups:** stop writes or use `sqlite3 index.db ".backup backup.db"` for the
 index, and copy the `blobs/` directory. The blobs are the source of truth: with
 them and the index's file table you can always rebuild search structures with
@@ -66,7 +76,8 @@ the old server into `PUT /v1/files/...` on the new one).
 
 ## Security checklist
 
-- [ ] `AGENTDOCS_API_KEY` is set (open mode refuses non-localhost requests anyway).
+- [ ] `AGENTDOCS_API_KEY` is set. Open mode only serves the local machine, and
+      `AGENTDOCS_ALLOWED_HOSTS` must never be set on a port others can reach.
 - [ ] TLS terminates in front of agentDocs.
 - [ ] Each agent or team has its own workspace key; agents that only need to
       look things up get `--read-only` keys.

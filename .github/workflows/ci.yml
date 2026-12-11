@@ -67,7 +67,11 @@ jobs:
       - run: docker build -t agentdocs:ci .
       - name: Smoke test
         run: |
-          docker run -d --name agentdocs -p 8321:8321 -e AGENTDOCS_EMBEDDINGS=none agentdocs:ci
+          docker run -d --name agentdocs -p 8321:8321 -e AGENTDOCS_EMBEDDINGS=none \
+            -e AGENTDOCS_API_KEY=ci-secret agentdocs:ci
           for i in $(seq 1 30); do curl -fs http://localhost:8321/healthz && break || sleep 1; done
-          curl -fs -X PUT --data-binary @README.md http://localhost:8321/v1/files/README.md
-          curl -fs "http://localhost:8321/v1/search?q=hybrid+search" | grep -q README.md
+          auth="Authorization: Bearer ci-secret"
+          curl -fs -H "$auth" -X PUT --data-binary @README.md http://localhost:8321/v1/files/README.md
+          curl -fs -H "$auth" "http://localhost:8321/v1/search?q=hybrid+search" | grep -q README.md
+          # Without the key, and without a key at all from outside the container: refused.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8321/v1/info)" = 401

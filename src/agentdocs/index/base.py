@@ -25,6 +25,16 @@ STOPWORDS = frozenset(
 )
 
 
+# Non-ASCII letters that a case-insensitive regex equates with the ASCII
+# letters s, k and i. The grep prefilter folds ASCII case only, so files
+# containing them are flagged (`odd_case`) and always scanned for such patterns.
+_ODD_CASE = ("\u017f", "\u212a", "\u0130", "\u0131")
+
+
+def has_odd_case(text: str | None) -> bool:
+    return bool(text) and any(ch in text for ch in _ODD_CASE)
+
+
 def query_terms(query: str) -> tuple[list[str], list[str]]:
     """Split a free-text query into (words, quoted phrases), lowercased.
 
@@ -53,11 +63,14 @@ class Index(ABC):
 
     # -- files -------------------------------------------------------------
     @abstractmethod
-    def put_file(self, workspace: str, rec: FileRecord) -> FileRecord | None:
+    def put_file(
+        self, workspace: str, rec: FileRecord, *, expect_version: int | None = None
+    ) -> FileRecord | None:
         """Insert or replace the file at `rec.path`; drop any previous content.
 
         Sets `rec.version` (and keeps `created_at` on replace). Returns the
-        record that was replaced, so the caller can release its blob.
+        record that was replaced, so the caller can release its blob. With
+        `expect_version`, raises Conflict unless the file is at that version.
         """
 
     @abstractmethod
@@ -118,6 +131,14 @@ class Index(ABC):
     def move_file(self, workspace: str, src: str, dst: str) -> FileRecord:
         """Rename a file. Raises NotFound / Conflict (destination exists)."""
 
+    @abstractmethod
+    def move_dir(self, workspace: str, src: str, dst: str) -> int:
+        """Rename every file under `src/` to the same place under `dst/`, atomically.
+
+        Returns the number of files moved. Raises Conflict, moving nothing, if
+        any destination path is taken.
+        """
+
     # -- retrieval ---------------------------------------------------------
     @abstractmethod
     def search_keyword(
@@ -133,13 +154,19 @@ class Index(ABC):
 
     @abstractmethod
     def iter_text(
-        self, workspace: str, flt: PathFilter, literals: list[str] | None = None
+        self,
+        workspace: str,
+        flt: PathFilter,
+        literals: list[str] | None = None,
+        *,
+        odd_case: bool = False,
     ) -> Iterator[tuple[str, str]]:
         """Yield `(path, text)` in path order for files that may match a grep.
 
         `literals` are substrings a match must contain; the backend uses a
-        trigram index to skip files lacking them (case-insensitively, false
-        positives allowed, false negatives not).
+        trigram index to skip files lacking them (ASCII-case-insensitively,
+        false positives allowed, false negatives not). With `odd_case`, files
+        flagged by `has_odd_case` are yielded whatever they contain.
         """
 
     # -- maintenance -------------------------------------------------------

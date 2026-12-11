@@ -12,7 +12,8 @@ LOCAL = "http://localhost"
 
 def make_client(tmp_path, base_url=LOCAL, **settings):
     engine = Engine(make_settings(tmp_path, **settings), embedder=ConceptEmbedder())
-    return TestClient(create_app(engine=engine), base_url=base_url), engine
+    app = create_app(engine=engine)
+    return TestClient(app, base_url=base_url, client=("127.0.0.1", 50000)), engine
 
 
 @pytest.fixture
@@ -221,4 +222,107 @@ def test_cors_is_opt_in(tmp_path):
     with client:
         r = client.get("/v1/info", headers={"Origin": "https://app.example.com"})
         assert r.headers["access-control-allow-origin"] == "https://app.example.com"
+    engine.close()
+
+
+# ---------------------------------------------------------------- hardening
+def test_open_mode_needs_a_local_client_not_just_a_local_host_header(tmp_path):
+    def app_and_engine(sub):
+        engine = Engine(make_settings(tmp_path / sub), embedder=ConceptEmbedder())
+        return create_app(engine=engine), engine
+
+    # A remote machine can send any Host header it likes.
+    app, engine = app_and_engine("remote")
+    with TestClient(app, base_url=LOCAL, client=("203.0.113.7", 40000)) as remote:
+        r = remote.get("/v1/info")
+        assert r.status_code == 403 and "this machine" in r.json()["error"]["message"]
+        assert remote.put("/v1/files/pwned.txt", content=b"x").status_code == 403
+        assert remote.post("/mcp", json={}).status_code == 403
+    engine.close()
+    app, engine = app_and_engine("local")
+    with TestClient(app, base_url=LOCAL, client=("127.0.0.1", 40000)) as local:
+        assert local.get("/v1/info").status_code == 200
+        for forged in ("localhost:evil.example", "localhost@evil.example", "evil.example"):
+            assert local.get("/v1/info", headers={"host": forged}).status_code == 403
+        assert local.get("/v1/info", headers={"host": "[::1]:8321"}).status_code == 200
+    engine.close()
+
+
+def test_other_origins_cannot_write(tmp_path):
+    """A web page must not be able to make a visitor's browser change the drive."""
+    client, engine = make_client(tmp_path)
+    with client:
+        put(client, "a.txt", b"hello")
+        evil = {"origin": "https://evil.example", "content-type": "text/plain"}
+        body = '{"source": "/a.txt", "destination": "/b.txt"}'
+        assert client.post("/v1/move", content=body, headers=evil).status_code == 403
+        assert client.post("/v1/keys", content='{"name": "x"}', headers=evil).status_code == 403
+        assert client.post("/mcp", json={}, headers={"origin": "null"}).status_code == 403
+        assert client.get("/v1/info").json()["auth"] is False  # no key was created
+        # The web UI itself (same origin) and non-browser clients are unaffected.
+        same = {"origin": "http://localhost"}
+        assert client.post("/v1/move", content=body, headers=same).status_code == 200
+    engine.close()
+    client, engine = make_client(tmp_path / "2", cors_origins=["https://app.example"])
+    with client:
+        ok = {"origin": "https://app.example"}
+        assert put(client, "a.txt", b"hello", headers=ok).status_code == 201
+    engine.close()
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "body", "status"),
+    [
+        ("POST", "/v1/search", {"query": 123}, 400),
+        ("POST", "/v1/search", {"query": "x", "limit": "abc"}, 400),
+        ("POST", "/v1/search", '{"query": "x", "limit": 1e999}', 400),
+        ("POST", "/v1/search", {"query": "x", "path": ["/a"]}, 400),
+        ("POST", "/v1/grep", {"pattern": "x", "glob": "{a,{b}"}, 400),
+        ("POST", "/v1/grep", {"pattern": "a{5000000}"}, 400),
+        ("GET", "/v1/glob?pattern=[z-a]", None, 400),
+        ("GET", "/v1/glob?pattern=[!]", None, 400),
+        ("GET", "/v1/search?q=x&glob=[z-a]", None, 400),
+        ("GET", "/v1/info?api_key=%E2%82%AC", None, 401),
+        ("GET", "/v1/info?workspace=%E2%82%AC", None, 400),
+        ("GET", "/v1/info?workspace=default%0A", None, 400),
+        ("GET", "/v1/read?path=/a.txt&offset=x", None, 400),
+    ],
+)
+def test_bad_input_is_a_client_error_with_a_json_body(client, method, url, body, status):
+    put(client, "a.txt", b"hello")
+    if isinstance(body, str):
+        r = client.request(method, url, content=body)
+    else:
+        r = client.request(method, url, json=body) if body else client.request(method, url)
+    assert r.status_code == status, r.text
+    assert r.json()["error"]["message"]
+
+
+def test_json_bodies_are_size_limited(client):
+    big = b'{"query": "' + b"x" * (9 * 1024 * 1024) + b'"}'
+    r = client.post("/v1/search", content=big)
+    assert r.status_code == 413 and "8 MB" in r.json()["error"]["message"]
+
+
+def test_unexpected_errors_do_not_leak_details(client, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(client.app.state.engine.index, "stats", boom)
+    r = client.get("/v1/info")
+    assert r.status_code == 500 and r.json()["error"]["type"] == "InternalError"
+    assert "secret" not in r.text
+
+
+def test_query_key_overrides_a_non_bearer_header_for_mcp_too(tmp_path):
+    client, engine = make_client(tmp_path, api_key="root-secret")
+    with client:
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "ls", "arguments": {}}}  # fmt: skip
+        r = client.post(
+            "/mcp?api_key=root-secret", json=call,
+            headers={"authorization": "Basic Zm9vOmJhcg==",
+                     "accept": "application/json, text/event-stream"},
+        )  # fmt: skip
+        assert r.status_code == 200 and r.json()["result"]["isError"] is False
     engine.close()

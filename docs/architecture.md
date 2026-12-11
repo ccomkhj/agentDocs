@@ -67,8 +67,8 @@ elsewhere.
 
 | Need | Structure | SQLite | PostgreSQL |
 |---|---|---|---|
-| Lexical ranking | inverted index over chunks | FTS5, `bm25()` | `tsvector` + GIN, `ts_rank_cd` |
-| Semantic ranking | one unit vector per chunk | BLOBs scanned with numpy | pgvector |
+| Lexical ranking | inverted index over chunks | FTS5, `bm25()` | `tsvector` + GIN, `ts_rank` weighted by term rarity |
+| Semantic ranking | one unit vector per chunk | BLOBs scanned with numpy | pgvector, exact cosine scan |
 | Regex prefilter | trigram index over file text | FTS5 `trigram` tokenizer | `pg_trgm` GIN |
 
 **Hybrid search** runs the lexical and the semantic retriever to depth
@@ -89,12 +89,22 @@ scan, bounded by a time budget. A property test
 (`tests/test_grep.py::test_prefilter_agrees_with_brute_force`) checks the
 prefilter against brute force.
 
+Two details keep the shortcut exact. The index folds ASCII case only, while a
+case-insensitive regex also equates `s`, `k` and `i` with a few non-ASCII
+letters (`ſ`, the Kelvin sign, dotted and dotless `İ`/`ı`); files containing
+those are flagged at ingest and always scanned for such patterns. And syntax
+that only the matching engine understands (POSIX classes, fuzzy matching,
+possessive quantifiers) switches the literal extraction or the whole-file
+pre-check off rather than guessing.
+
 ## Paths and directories
 
 Paths are absolute, POSIX style and case sensitive. Directories are implicit,
 as in object stores: a directory exists while a file lives under it. Listing a
 directory is a `GROUP BY` over a b-tree range scan on `(workspace, path)`, so
-it stays fast with millions of files.
+it stays fast with millions of files. Renaming a directory is one `UPDATE`
+over the same range: it either moves every file or none. A name is never both
+a file and a directory.
 
 Scopes (`path` and `glob` arguments) compile to a `PathFilter`: a literal
 prefix (range scan) plus an optional anchored regex derived from the glob,

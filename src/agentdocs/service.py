@@ -47,14 +47,25 @@ from .storage import BlobStore, open_blob_store
 log = logging.getLogger(__name__)
 
 DEFAULT_WORKSPACE = "default"
-_WORKSPACE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_WORKSPACE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _RRF_K = 60
 _MARKDOWN_EXTENSIONS = {"md", "markdown", "mdx", "qmd", "rmd", "txt", "text"}
 # Content types that say nothing about the file (what curl and browsers send by default).
 _GENERIC_TYPES = {"", "application/octet-stream", "application/x-www-form-urlencoded",
                   "multipart/form-data", "binary/octet-stream"}  # fmt: skip
 _SEMANTIC_FLOOR = 0.5  # keep semantic hits scoring at least this fraction of the best
-_UNSAFE_PRECHECK = re.compile(r"\\[AZzG]|\(\?<?[=!]")
+# Grep runs the pattern on a whole file first and line by line only if that
+# matches. That shortcut is wrong for patterns that can tell where a line sits
+# in the file or cannot backtrack out of a neighbouring line: text anchors,
+# groups other than `(?:`, possessive quantifiers, fuzzy matching.
+_UNSAFE_PRECHECK = re.compile(r"\\[AZzG]|\(\?(?!:)|[*+?}]\+|\{(?!\d+(?:,\d*)?\}|,\d+\})|\[:")
+_RECURSION = re.compile(
+    r"\(\?(?:R|[+-]?\d+|&\w+|P>\w+)\)"
+)  # (?R), (?1), (?&name): unbounded memory
+_REPEAT = re.compile(r"\{(\d*)(?:,(\d*))?\}")
+MAX_PATTERN_CHARS = 2000
+MAX_REPEAT = 100_000  # counted repeats are expanded when a regex is compiled
+EMBED_RETRY_AFTER = 30.0  # seconds to serve keyword-only after the embedder failed
 MAX_LINE_CHARS = 2000  # lines longer than this are clipped in `read` output
 READ_DEFAULT_LINES = 2000
 READ_MAX_CHARS = 200_000
@@ -104,6 +115,7 @@ class Engine:
             embedder = make_embedder(self.settings.embeddings)
         self.embedder: Embedder | None = embedder  # type: ignore[assignment]
         self._embed_error: str | None = None  # last failure, surfaced in search notes
+        self._embed_down_until = 0.0  # monotonic time before which queries skip the embedder
         self._pool = ThreadPoolExecutor(
             max_workers=max(1, self.settings.workers), thread_name_prefix="agentdocs-index"
         )
@@ -111,7 +123,7 @@ class Engine:
 
     # -- public ------------------------------------------------------------
     def drive(self, workspace: str = DEFAULT_WORKSPACE, *, read_only: bool = False) -> Drive:
-        if not _WORKSPACE.match(workspace or ""):
+        if not isinstance(workspace, str) or not _WORKSPACE.fullmatch(workspace):
             raise InvalidRequest(
                 "workspace names are 1-64 chars of a-z, 0-9, '-' and '_' (starting alphanumeric)"
             )
@@ -119,10 +131,22 @@ class Engine:
 
     def resume(self) -> None:
         """Pick up work a previous process left behind (call once at startup)."""
-        for workspace, path in self.index.pending_files():
-            self._pool.submit(self._process_stored, workspace, path)
+        self._pool.submit(self._drain_pending)
         if self.embedder is not None:
             self._pool.submit(self._warm_up)
+
+    def _drain_pending(self) -> None:
+        """Index files that were uploaded but never processed (e.g. the process died)."""
+        seen: set[tuple[str, str]] = set()
+        while not self._closed:
+            todo = [t for t in self.index.pending_files() if tuple(t) not in seen]
+            if not todo:
+                return
+            for workspace, path in todo:
+                if self._closed:
+                    return
+                seen.add((workspace, path))
+                self._process_stored(workspace, path)
 
     def _warm_up(self) -> None:
         """Load the embedding model now, not on the first request, then catch up."""
@@ -251,8 +275,24 @@ class Engine:
             data = self.blobs.get(rec.blob_key)
         except KeyError:
             log.error("blob missing for %s:%s", workspace, path)
+            self.index.set_content(
+                workspace, path, rec.version, text=None, chunks=[Chunk(0, 0, 0, "", "")],
+                vectors=None, embedder=None, kind=rec.kind, status=FAILED,
+                error="the stored file is missing; upload it again",
+            )  # fmt: skip
             return
         self._process(workspace, rec, data)
+
+    def embed_query(self, query: str):
+        """The query's vector. Fails fast for a while after the embedder failed."""
+        if time.monotonic() < self._embed_down_until:
+            raise RuntimeError(self._embed_error or "embedding model unavailable")
+        try:
+            return self.embedder.embed_query(query)
+        except Exception as e:
+            self._embed_error = str(e) or type(e).__name__
+            self._embed_down_until = time.monotonic() + EMBED_RETRY_AFTER
+            raise
 
 
 class Drive:
@@ -278,11 +318,13 @@ class Drive:
         content_type: str | None = None,
         metadata: dict | None = None,
         wait: bool = True,
+        expect_version: int | None = None,
     ) -> FileRecord:
         """Store a file (any format) and index it. Overwrites an existing path.
 
         With `wait=False` indexing happens in the background and the returned
-        record has status `pending`.
+        record has status `pending`. With `expect_version` the write is refused
+        (Conflict) unless the file is currently at that version.
         """
         self._check_writable()
         path = paths.normalize(path)
@@ -305,7 +347,7 @@ class Drive:
         self._check_free(path)
         self._blobs.put(rec.blob_key, data)
         try:
-            old = self._index.put_file(self.workspace, rec)
+            old = self._index.put_file(self.workspace, rec, expect_version=expect_version)
         except BaseException:
             self._blobs.delete(rec.blob_key)
             raise
@@ -314,7 +356,8 @@ class Drive:
         if wait:
             self.engine._process(self.workspace, rec, data)
             return self._index.get_file(self.workspace, path) or rec
-        self.engine._pool.submit(self.engine._process, self.workspace, rec, data)
+        # The worker reads the blob back, so queued uploads do not pile up in memory.
+        self.engine._pool.submit(self.engine._process_stored, self.workspace, path)
         return rec
 
     def write(self, path: str, text: str, **kwargs) -> FileRecord:
@@ -341,7 +384,7 @@ class Drive:
             )
         return self.put(
             rec.path, text.replace(old, new).encode("utf-8"),
-            content_type=rec.content_type, metadata=rec.metadata,
+            content_type=rec.content_type, metadata=rec.metadata, expect_version=rec.version,
         )  # fmt: skip
 
     def delete(self, path: str, *, recursive: bool = False) -> int:
@@ -378,19 +421,12 @@ class Drive:
             self._check_free(dst)
             self._index.move_file(self.workspace, src, dst)
             return 1
-        files = self._all_files(PathFilter(prefix=src + "/"))
-        if not files:
+        if not self._index.list_files(self.workspace, PathFilter(prefix=src + "/"), limit=1):
             raise NotFound(f"no such file or directory: {src}")
-        self._check_free(dst, moving=src)
         if self._index.get_file(self.workspace, dst) is not None:
             raise Conflict(f"destination already exists: {dst}")
-        targets = [dst + f.path[len(src) :] for f in files]
-        for target in targets:
-            if self._index.get_file(self.workspace, target) is not None:
-                raise Conflict(f"destination already exists: {target}")
-        for f, target in zip(files, targets, strict=True):
-            self._index.move_file(self.workspace, f.path, target)
-        return len(files)
+        self._check_free(dst)
+        return self._index.move_dir(self.workspace, src, dst)
 
     # -- reads -------------------------------------------------------------
     def stat(self, path: str) -> FileRecord:
@@ -406,7 +442,10 @@ class Drive:
     def download(self, path: str) -> tuple[FileRecord, Iterator[bytes]]:
         """The original bytes, exactly as uploaded."""
         rec = self.stat(path)
-        return rec, self._blobs.stream(rec.blob_key)
+        try:
+            return rec, self._blobs.stream(rec.blob_key)
+        except KeyError:  # replaced or deleted between the two calls
+            raise NotFound(f"no such file: {rec.path}") from None
 
     def read_bytes(self, path: str) -> bytes:
         return self._blobs.get(self.stat(path).blob_key)
@@ -470,10 +509,22 @@ class Drive:
     # -- search ------------------------------------------------------------
     def _scope(self, path: str | None, glob: str | None) -> PathFilter:
         """A filter for `path`, which may be a directory, a single file, or a glob."""
-        flt, exact = paths.file_or_dir_filter(path, glob)
-        if exact and self._index.get_file(self.workspace, exact) is not None:
+        if path is not None and not isinstance(path, str):
+            raise InvalidRequest("path must be a string")
+        if glob is not None and not isinstance(glob, str):
+            raise InvalidRequest("glob must be a string")
+        path = (path or "/").strip()
+        if path in ("", "/", "."):
+            return paths.path_filter("/", glob)
+        exact = paths.normalize(path)
+        if self._index.get_file(self.workspace, exact) is not None:
             return PathFilter(prefix=exact, regex="^" + re.escape(exact) + "$")
-        return flt
+        # Names may contain `[` or `?` (`/app/[id]/page.tsx`), so a path is a glob
+        # only when nothing is stored under it literally.
+        is_dir = self._index.list_files(self.workspace, PathFilter(prefix=exact + "/"), limit=1)
+        if glob is None and paths.GLOB_CHARS.search(path) and not is_dir:
+            return paths.path_filter("/", path)
+        return paths.path_filter(path, glob)
 
     def search(
         self,
@@ -509,7 +560,7 @@ class Drive:
                 note = "semantic search is disabled (AGENTDOCS_EMBEDDINGS=none)"
             else:
                 try:
-                    vector = engine.embedder.embed_query(query)
+                    vector = engine.embed_query(query)
                     semantic = self._index.search_vector(
                         self.workspace, vector, engine.embedder.id, flt, depth
                     )
@@ -521,8 +572,7 @@ class Drive:
                         )
                         semantic = [h for h in semantic if h.score >= floor and h.score > 0]
                 except Exception as e:
-                    engine._embed_error = str(e) or type(e).__name__
-                    note = f"semantic search unavailable: {engine._embed_error}"
+                    note = f"semantic search unavailable: {str(e) or type(e).__name__}"
             if note:
                 if mode == "semantic":
                     return SearchResult([], "semantic", note)
@@ -577,14 +627,31 @@ class Drive:
         A trigram index skips files that cannot match, so this stays fast on
         large drives. `limit` caps matching lines (or files with `files_only`).
         """
-        if not pattern:
-            raise InvalidRequest("pattern must not be empty")
+        if not pattern or not isinstance(pattern, str):
+            raise InvalidRequest("pattern must be a non-empty string")
+        if len(pattern) > MAX_PATTERN_CHARS:
+            raise InvalidRequest(f"pattern longer than {MAX_PATTERN_CHARS} characters")
+        if _RECURSION.search(pattern):
+            raise InvalidRequest("recursive patterns are not supported")
+        # `a{5000000}` costs gigabytes to compile; nested repeats multiply.
+        expansion = 1
+        for lo, hi in _REPEAT.findall(pattern):
+            expansion *= max(int(lo or 0), 1)
+            if expansion > MAX_REPEAT or int(hi or 0) > MAX_REPEAT:
+                raise InvalidRequest(f"repeat counts above {MAX_REPEAT} are not supported")
         flags = regex.MULTILINE | (regex.IGNORECASE if ignore_case else 0)
         try:
             rx = regex.compile(pattern, flags)
         except regex.error as e:
             raise InvalidRequest(f"invalid regex: {e}") from e
+        except (RecursionError, MemoryError, OverflowError):
+            raise InvalidRequest("regex is too complex") from None
         literals = required_literals(pattern, ignore_case)
+        # A case-insensitive `s`, `k` or `i` also matches a few non-ASCII letters
+        # the index does not fold; files containing those are scanned regardless.
+        odd_case = bool(rx.flags & regex.IGNORECASE) and any(
+            c in "skiSKI" for lit in literals for c in lit
+        )
         precheck = not _UNSAFE_PRECHECK.search(pattern)
         context = max(0, min(int(context), 20))
         limit = max(1, min(int(limit), 5000))
@@ -599,7 +666,7 @@ class Drive:
 
         try:
             for file_path, text in self._index.iter_text(
-                self.workspace, self._scope(path, glob), literals
+                self.workspace, self._scope(path, glob), literals, odd_case=odd_case
             ):
                 result.files_scanned += 1
                 if precheck and not rx.search(text, timeout=remaining()):
@@ -631,32 +698,20 @@ class Drive:
                     break
         except TimeoutError:
             result.truncated = True
+        except (MemoryError, RecursionError):
+            raise InvalidRequest("regex is too complex") from None
         return result
 
     # -- internals ---------------------------------------------------------
-    def _check_free(self, path: str, *, moving: str | None = None) -> None:
-        """Refuse a path that would make one name both a file and a directory.
-
-        `moving` is a directory being renamed; its own files do not count.
-        """
+    def _check_free(self, path: str) -> None:
+        """Refuse a path that would make one name both a file and a directory."""
         parts = path.split("/")
         for i in range(2, len(parts)):
             parent = "/".join(parts[:i])
             if self._index.get_file(self.workspace, parent) is not None:
                 raise Conflict(f"{parent} is a file, so nothing can be stored under it")
-        for inside in self._index.list_files(
-            self.workspace, PathFilter(prefix=path + "/"), limit=2
-        ):
-            if moving is None or not inside.path.startswith(moving + "/"):
-                raise Conflict(f"{path} is a directory")
-
-    def _all_files(self, flt: PathFilter) -> list[FileRecord]:
-        out: list[FileRecord] = []
-        while True:
-            page = self._index.list_files(self.workspace, flt, limit=1000, offset=len(out))
-            out += page
-            if len(page) < 1000:
-                return out
+        if self._index.list_files(self.workspace, PathFilter(prefix=path + "/"), limit=1):
+            raise Conflict(f"{path} is a directory")
 
     def _suggest(self, path: str) -> str:
         """A hint for a mistyped path: files with the same name elsewhere."""
