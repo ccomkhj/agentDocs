@@ -1,7 +1,7 @@
 """Scale-out index on PostgreSQL: many stateless app replicas, one database.
 
 - lexical ranking: `tsvector` + GIN, scored with `ts_rank` weighted by term rarity
-- semantic ranking: pgvector, exact cosine scan over the workspace's vectors
+- semantic ranking: pgvector, exact cosine scan over the vectors in scope
 - grep prefilter: `pg_trgm` GIN index over whole-file text (`file_text`)
 
 Needs the `vector` and `pg_trgm` extensions; see docs/postgres.md.
@@ -31,13 +31,28 @@ from ..models import (
 from ..paths import prefix_upper_bound
 from .base import Index, query_terms
 
-# `COLLATE "C"` makes paths compare bytewise, so `path >= p AND path < upper(p)`
-# is an index range scan in every database locale. `chunks.vector` has no fixed
-# dimension (it depends on the embedder) and is kept in the main heap (STORAGE
-# MAIN) because the exact scan reads every vector of a workspace.
+# Notes on the schema:
+# - `COLLATE "C"` compares bytewise, so `path >= p AND path < upper_bound(p)` is
+#   an index range scan in every database locale, and ILIKE folds ASCII only.
+# - The `agentdocs` text search configuration is `english` minus the stop word
+#   list: everything is stemmed and indexed, as with SQLite's porter tokenizer.
+# - Ranking reads the `tsv` of every matching chunk and vector search reads every
+#   vector in scope. Both are kept in their heap rows (STORAGE MAIN) instead of
+#   TOAST, and vectors in a narrow table of their own, which makes those scans
+#   several times faster. `vector` has no fixed dimension: it depends on the
+#   embedder, and two embedders coexist while files are re-embedded.
 _SCHEMA = """
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_ts_config
+                   WHERE cfgname = 'agentdocs' AND pg_ts_config_is_visible(oid)) THEN
+        CREATE TEXT SEARCH DICTIONARY agentdocs_stem (TEMPLATE = snowball, LANGUAGE = english);
+        CREATE TEXT SEARCH CONFIGURATION agentdocs (COPY = english);
+        ALTER TEXT SEARCH CONFIGURATION agentdocs
+            ALTER MAPPING REPLACE english_stem WITH agentdocs_stem;
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS files (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     workspace    TEXT COLLATE "C" NOT NULL,
@@ -67,12 +82,18 @@ CREATE TABLE IF NOT EXISTS chunks (
     end_line   INTEGER NOT NULL,
     text       TEXT NOT NULL,
     heading    TEXT NOT NULL,
-    tsv        TSVECTOR NOT NULL,
-    vector     VECTOR
+    tsv        TSVECTOR NOT NULL
 );
-ALTER TABLE chunks ALTER COLUMN vector SET STORAGE MAIN;
+ALTER TABLE chunks ALTER COLUMN tsv SET STORAGE MAIN;
 CREATE INDEX IF NOT EXISTS chunks_file ON chunks (file_id, ord);
 CREATE INDEX IF NOT EXISTS chunks_tsv ON chunks USING gin (tsv);
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    file_id BIGINT NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+    ord     INTEGER NOT NULL,
+    vector  VECTOR NOT NULL,
+    PRIMARY KEY (file_id, ord)
+);
+ALTER TABLE chunk_vectors ALTER COLUMN vector SET STORAGE MAIN;
 CREATE TABLE IF NOT EXISTS file_text (
     file_id BIGINT PRIMARY KEY REFERENCES files (id) ON DELETE CASCADE,
     text    TEXT COLLATE "C" NOT NULL
@@ -98,12 +119,10 @@ _FILE_COLS = (
 _HIT_COLS = "c.id, f.path, c.start_line, c.end_line, c.text, c.heading"
 _KEY_COLS = "id, name, workspace, read_only, created_at, last_used_at"
 
-# ts_rank weights for the labels D, C, B, A (see `_tsv`).
-_RANK_WEIGHTS = [0.1, 0.35, 0.7, 1.0]
+_RANK_WEIGHTS = [0.1, 0.35, 0.7, 1.0]  # ts_rank weights of the labels D, C, B, A (see `_tsv`)
 _PUNCT = "'" + string.punctuation.replace("'", "''").replace("%", "%%") + "'"
-_ASCII_WORD = re.compile(r"[A-Za-z0-9]{3}")
-_PAGE = 5000  # candidate paths fetched per round trip by iter_text
-_BATCH_FILES, _BATCH_BYTES = 64, 4 << 20  # texts fetched per round trip by iter_text
+_PAGE = 5000  # files iter_text looks up per round trip; also the most the trigram index may return
+_BATCH_FILES, _BATCH_BYTES = 64, 4 << 20  # texts iter_text fetches per round trip
 
 
 def _words(expr: str) -> str:
@@ -116,18 +135,15 @@ def _words(expr: str) -> str:
 
 
 def _tsv(path: str, heading: str, text: str) -> str:
-    """SQL for a chunk's search vector, from SQL expressions for its three fields.
+    """SQL for a chunk's search vector, given SQL expressions for its three fields.
 
-    `english` stems and drops stop words; `simple` keeps every token as written,
-    which is what serves non-English words (prefix-matched) and queries made only
-    of stop words. Labels: A = path, B = text, C = heading, D = the `simple` copy.
+    The labels let ts_rank weight a match by where it is: A = path, B = text,
+    C = heading. Every chunk carries its file's path, so files are found by name.
     """
-    p, h, t = _words(path), _words(heading), _words(text)
     return (
-        f"setweight(to_tsvector('english', {p}), 'A') || "
-        f"setweight(to_tsvector('english', {t}), 'B') || "
-        f"setweight(to_tsvector('english', {h}), 'C') || "
-        f"setweight(to_tsvector('simple', {p} || ' ' || {h} || ' ' || {t}), 'D')"
+        f"setweight(to_tsvector('agentdocs', {_words(path)}), 'A') || "
+        f"setweight(to_tsvector('agentdocs', {_words(text)}), 'B') || "
+        f"setweight(to_tsvector('agentdocs', {_words(heading)}), 'C')"
     )
 
 
@@ -144,18 +160,20 @@ def _record(row: tuple) -> FileRecord:
     )  # fmt: skip
 
 
-def _like_patterns(literals: list[str] | None) -> list[str]:
-    """`ILIKE` patterns every file containing all `literals` (in any ASCII case) matches.
+def _like_patterns(literals: list[str] | None, wide: bool) -> list[str]:
+    """`ILIKE` patterns that every text containing all `literals` matches.
 
-    Only ASCII case folding is the same in every database locale, so a literal
-    is cut at non-ASCII cased letters; a piece is used if pg_trgm can extract a
-    trigram from it (3 consecutive alphanumerics), else it would force a scan.
+    `file_text.text` folds ASCII case only (`COLLATE "C"`), so literals are cut
+    at non-ASCII cased letters. A piece is used if pg_trgm can take a trigram
+    from it, i.e. it has three alphanumerics in a row (non-ASCII ones count only
+    if `wide`); any other pattern would make the index return every row.
     """
+    trigram = re.compile(r"[^\W_]{3}", 0 if wide else re.ASCII)
     out = []
     for lit in literals or []:
         cut = "".join(c if c.isascii() or c.lower() == c.upper() else "\n" for c in lit)
         for piece in cut.split("\n"):
-            if _ASCII_WORD.search(piece) or (len(piece) >= 3 and not piece.isascii()):
+            if trigram.search(piece):
                 out.append("%" + re.sub(r"([\\%_])", r"\\\1", piece) + "%")
     return out
 
@@ -176,9 +194,12 @@ class PostgresIndex(Index):
         self._jsonb, self._unique_violation = Jsonb, psycopg.errors.UniqueViolation
         with psycopg.connect(url, autocommit=True) as conn:
             self._create_schema(conn)
-            # pg_trgm lower-cases with the database locale; where that does not fold
-            # ASCII the usual way (Turkic locales) the grep prefilter is unsafe.
-            self._prefilter = conn.execute("SELECT lower('AEIOU') = 'aeiou'").fetchone()[0]
+            # pg_trgm follows the database locale. Where that does not lower-case ASCII
+            # the usual way (Turkic locales) the grep prefilter is unsafe; where it does
+            # not know non-ASCII letters (the C locale) it cannot index them.
+            self._trgm_ok, self._trgm_wide = conn.execute(
+                "SELECT lower('AEIOU') = 'aeiou', show_trgm('\uac00\uac01\uac02') <> '{}'"
+            ).fetchone()
         size = pool_size or int(os.environ.get("AGENTDOCS_PG_POOL_SIZE") or 10)
         # Autocommit: reads are single statements, writes open explicit transactions.
         self._pool = ConnectionPool(
@@ -188,16 +209,16 @@ class PostgresIndex(Index):
 
     @staticmethod
     def _create_schema(conn) -> None:
-        """Create the schema once. Replicas starting together wait on an advisory lock."""
-        exists = "SELECT to_regclass(%s) IS NOT NULL"
-        if conn.execute(exists, (_SCHEMA_LAST,)).fetchone()[0]:
-            return  # the common case: no DDL, no table locks
+        """Create the schema once; replicas starting together queue on an advisory lock."""
+        exists = (
+            f"SELECT to_regclass(quote_ident(current_schema()) || '.{_SCHEMA_LAST}') IS NOT NULL"
+        )
+        if conn.execute(exists).fetchone()[0]:
+            return  # the usual case: no DDL, no table locks
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
-            if not conn.execute(exists, (_SCHEMA_LAST,)).fetchone()[0]:
-                for stmt in _SCHEMA.split(";\n"):
-                    if stmt.strip():
-                        conn.execute(stmt)
+            if not conn.execute(exists).fetchone()[0]:
+                conn.execute(_SCHEMA)
 
     # -- connections -------------------------------------------------------
     @contextmanager
@@ -226,7 +247,7 @@ class PostgresIndex(Index):
 
     @staticmethod
     def _lock(c, workspace: str, path: str, version: int) -> int | None:
-        """Lock the file row if it is still at `version`; writers of one file queue here."""
+        """Lock the file's row if it is still at `version`; writers of one file queue here."""
         row = c.execute(
             "SELECT id FROM files WHERE workspace = %s AND path = %s AND version = %s FOR UPDATE",
             (workspace, path, version),
@@ -234,9 +255,16 @@ class PostgresIndex(Index):
         return row[0] if row else None
 
     @staticmethod
+    def _put_vectors(c, file_id: int, ords: list[int], vectors: np.ndarray) -> None:
+        c.cursor().executemany(  # executemany sends one pipelined batch
+            "INSERT INTO chunk_vectors (file_id, ord, vector) VALUES (%s, %s, %s)",
+            [(file_id, o, np.asarray(vectors[i], dtype=np.float32)) for i, o in enumerate(ords)],
+        )
+
+    @staticmethod
     def _drop_content(c, file_id: int) -> None:
-        c.execute("DELETE FROM chunks WHERE file_id = %s", (file_id,))
-        c.execute("DELETE FROM file_text WHERE file_id = %s", (file_id,))
+        for table in ("chunks", "chunk_vectors", "file_text"):
+            c.execute(f"DELETE FROM {table} WHERE file_id = %s", (file_id,))
 
     # -- files -------------------------------------------------------------
     def put_file(self, workspace: str, rec: FileRecord) -> FileRecord | None:
@@ -262,8 +290,8 @@ class PostgresIndex(Index):
                     )  # fmt: skip
                     break
                 old, rec.version = None, 1
-                # A concurrent insert of the same path makes this a no-op once the
-                # other transaction commits; the loop then replaces that row.
+                # If another transaction is inserting the same path this waits for it
+                # and then inserts nothing; the next round replaces that row instead.
                 if c.execute(
                     f"INSERT INTO files (workspace, {_FILE_COLS}) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, 0, NULL, 1, %s, %s, %s) "
@@ -289,17 +317,18 @@ class PostgresIndex(Index):
                 text = _clean(text)
                 c.execute("INSERT INTO file_text (file_id, text) VALUES (%s, %s)", (file_id, text))
                 lines = len(split_lines(text))
-            c.cursor().executemany(  # one pipelined batch
-                "INSERT INTO chunks (file_id, ord, start_line, end_line, text, heading, vector, "
-                "tsv) VALUES (%(f)s, %(o)s, %(s)s, %(e)s, %(t)s, %(h)s, %(v)s, "
+            c.cursor().executemany(
+                "INSERT INTO chunks (file_id, ord, start_line, end_line, text, heading, tsv) "
+                "VALUES (%(f)s, %(o)s, %(s)s, %(e)s, %(t)s, %(h)s, "
                 f"{_tsv('%(p)s', '%(h)s', '%(t)s')})",
                 [
                     {"f": file_id, "o": ch.ord, "s": ch.start_line, "e": ch.end_line,
-                     "t": _clean(ch.text), "h": _clean(ch.heading), "p": path,
-                     "v": None if vectors is None else np.asarray(vectors[i], dtype=np.float32)}
-                    for i, ch in enumerate(chunks)
+                     "t": _clean(ch.text), "h": _clean(ch.heading), "p": path}
+                    for ch in chunks
                 ],
             )  # fmt: skip
+            if vectors is not None:
+                self._put_vectors(c, file_id, [ch.ord for ch in chunks], vectors)
             c.execute(
                 "UPDATE files SET kind = %s, status = %s, error = %s, lines = %s, chunks = %s, "
                 "embedder = %s WHERE id = %s",
@@ -313,15 +342,13 @@ class PostgresIndex(Index):
             file_id = self._lock(c, workspace, path, version)
             if file_id is None:
                 return False
-            ids = c.execute(
-                "SELECT id FROM chunks WHERE file_id = %s ORDER BY ord", (file_id,)
+            ords = c.execute(
+                "SELECT ord FROM chunks WHERE file_id = %s ORDER BY ord", (file_id,)
             ).fetchall()
-            if len(ids) != len(vectors):
+            if len(ords) != len(vectors):
                 return False
-            c.cursor().executemany(
-                "UPDATE chunks SET vector = %s WHERE id = %s",
-                [(np.asarray(v, dtype=np.float32), i) for v, (i,) in zip(vectors, ids)],
-            )
+            c.execute("DELETE FROM chunk_vectors WHERE file_id = %s", (file_id,))
+            self._put_vectors(c, file_id, [o for (o,) in ords], vectors)
             c.execute("UPDATE files SET embedder = %s WHERE id = %s", (embedder, file_id))
             return True
 
@@ -383,7 +410,7 @@ class PostgresIndex(Index):
         return out
 
     def delete_file(self, workspace, path) -> FileRecord | None:
-        rows = self._query(  # chunks and text go with it (ON DELETE CASCADE)
+        rows = self._query(  # chunks, vectors and text go with it (ON DELETE CASCADE)
             f"DELETE FROM files WHERE workspace = %s AND path = %s RETURNING {_FILE_COLS}",
             (workspace, path),
         )
@@ -391,13 +418,14 @@ class PostgresIndex(Index):
 
     def move_file(self, workspace, src, dst) -> FileRecord:
         with self._write() as c:
-            # Lock both ends in path order so two opposite moves cannot deadlock.
-            found = c.execute(
-                "SELECT path, id FROM files WHERE workspace = %s AND path IN (%s, %s) "
-                "ORDER BY path FOR UPDATE",
-                (workspace, src, dst),
-            ).fetchall()
-            ids = dict(found)
+            # Lock both ends in path order so that two opposite moves cannot deadlock.
+            ids = dict(
+                c.execute(
+                    "SELECT path, id FROM files WHERE workspace = %s AND path IN (%s, %s) "
+                    "ORDER BY path FOR UPDATE",
+                    (workspace, src, dst),
+                ).fetchall()
+            )
             if src not in ids:
                 raise NotFound(f"no such file: {src}")
             if dst in ids:
@@ -416,138 +444,164 @@ class PostgresIndex(Index):
             return _record(row)
 
     # -- retrieval ---------------------------------------------------------
-    def _tsqueries(self, conn, query: str) -> list[str]:
-        """The query as tsquery terms; any one of them may match (OR semantics).
+    @staticmethod
+    def _tsqueries(conn, query: str) -> list[str]:
+        """The query as tsquery terms, any of which may match (OR semantics).
 
-        PostgreSQL does the normalization, the user's text only ever travels as a
-        parameter. Stop words are dropped unless the query has nothing else.
+        PostgreSQL normalizes the terms and the user's text only ever travels as
+        a parameter, so no input can break the query. Words go through `english`,
+        which drops stop words, unless nothing else is left; a quoted phrase must
+        match word for word.
         """
         words, phrases = query_terms(query)
         # Prefix-match non-ASCII words: no stemmer or segmenter here knows them.
-        terms = [(w.replace("_", " "), not w.isascii()) for w in words]
-        terms = [(f"'{w}':*", True) if prefix else (w, False) for w, prefix in terms]
-        terms += [(p.replace("_", " "), False) for p in phrases]
-        if not terms:
-            return []
+        terms = [(f"'{w}':*", "prefix") if not w.isascii() else (w, "word") for w in words]
+        terms += [(p, "phrase") for p in phrases]
         rows = conn.execute(
-            "SELECT CASE WHEN p THEN to_tsquery('simple', x) "
-            "            ELSE phraseto_tsquery('english', x) END::text, "
-            "       CASE WHEN p THEN to_tsquery('simple', x) "
-            "            ELSE phraseto_tsquery('simple', x) END::text "
-            "FROM unnest(%s::text[], %s::bool[]) AS t (x, p)",
-            ([t for t, _ in terms], [p for _, p in terms]),
+            "SELECT CASE kind WHEN 'word' THEN phraseto_tsquery('english', x) "
+            "                 WHEN 'prefix' THEN to_tsquery('agentdocs', x) "
+            "                 ELSE phraseto_tsquery('agentdocs', x) END::text, "
+            "       CASE kind WHEN 'word' THEN phraseto_tsquery('agentdocs', x)::text END "
+            "FROM unnest(%s::text[], %s::text[]) AS t (x, kind)",
+            ([t.replace("_", " ") for t, _ in terms], [kind for _, kind in terms]),
         ).fetchall()
-        stemmed = [e for e, _ in rows if e]
-        return list(dict.fromkeys(stemmed or [s for _, s in rows if s]))
+        found = [term for term, _ in rows if term] or [stop for _, stop in rows if stop]
+        return list(dict.fromkeys(found))
 
     def search_keyword(self, workspace, query, flt, limit) -> list[ChunkHit]:
-        """Rank matching chunks by sum(ts_rank(term) * idf(term)).
+        """Rank matching chunks by sum(ts_rank(term) * idf(term)), a BM25-like score.
 
-        `ts_rank` alone knows nothing about term rarity, so with OR semantics a
-        chunk repeating a common word would beat the one chunk holding the rare
-        word. Rarity is measured among the matching chunks themselves:
-        idf = ln(1 + matches / matches containing the term).
+        ts_rank knows nothing about term rarity, so on its own a chunk repeating a
+        common word would tie with the one chunk that has the rare word. Rarity
+        is measured among the matching chunks: idf = ln(1 + matches / matches
+        containing the term). `r[i]` is the chunk's rank for term i, NULL if absent.
         """
         where, args = self._where(workspace, flt)
         with self._pool.connection() as conn:
             terms = self._tsqueries(conn, query)
             if not terms:
                 return []
+            n = range(1, len(terms) + 1)
+            rank = "CASE WHEN c.tsv @@ q.t[{0}] THEN ts_rank(q.w, c.tsv, q.t[{0}], 1) END"
+            idf = "ln(1 + count(*)::float8 / NULLIF(count(r[{0}]), 0))"
             rows = conn.execute(
                 f"""
                 WITH hit AS MATERIALIZED (
-                    SELECT c.id, c.tsv FROM chunks c JOIN files f ON f.id = c.file_id
-                    WHERE c.tsv @@ %s::tsquery AND {where}
-                ), scored AS (
-                    SELECT h.id, ts_rank(%s::float4[], h.tsv, t.q, 1) AS rank,
-                           count(*) OVER (PARTITION BY t.q) AS df
-                    FROM hit h JOIN unnest(%s::text[]::tsquery[]) AS t (q) ON h.tsv @@ t.q
+                    SELECT c.id, ARRAY[{", ".join(rank.format(i) for i in n)}] AS r
+                    FROM (SELECT %s::text[]::tsquery[] AS t, %s::tsquery AS m, %s::real[] AS w) q,
+                         chunks c JOIN files f ON f.id = c.file_id
+                    WHERE c.tsv @@ q.m AND {where}
                 ), top AS (
-                    SELECT id, GREATEST(sum(rank * ln(1 + (SELECT count(*) FROM hit)::float8 / df)),
-                                        1e-9) AS score
-                    FROM scored GROUP BY id ORDER BY score DESC, id LIMIT %s
+                    SELECT id, {" + ".join(f"COALESCE(r[{i}] * idf[{i}], 0)" for i in n)} AS score
+                    FROM hit, (SELECT ARRAY[{", ".join(idf.format(i) for i in n)}] AS idf FROM hit) i
+                    ORDER BY score DESC, id LIMIT %s
                 )
                 SELECT {_HIT_COLS}, top.score
                 FROM top JOIN chunks c ON c.id = top.id JOIN files f ON f.id = c.file_id
                 ORDER BY top.score DESC, c.id
                 """,
-                (" | ".join(f"({t})" for t in terms), *args, _RANK_WEIGHTS, terms, limit),
+                (terms, " | ".join(f"({t})" for t in terms), _RANK_WEIGHTS, *args, limit),
             ).fetchall()
         return [ChunkHit(*r) for r in rows]
 
     def search_vector(self, workspace, vector, embedder, flt, limit) -> list[ChunkHit]:
-        """Exact cosine search over the chunks `embedder` produced (see docs/postgres.md)."""
+        """Exact cosine search over the vectors `embedder` produced (see docs/postgres.md)."""
         where, args = self._where(workspace, flt)
         q = np.asarray(vector, dtype=np.float32)
         rows = self._query(
-            f"SELECT {_HIT_COLS}, 1 - (c.vector <=> %s) AS score "
-            "FROM files f JOIN chunks c ON c.file_id = f.id "
-            f"WHERE {where} AND f.embedder = %s AND vector_dims(c.vector) = %s "
-            "ORDER BY c.vector <=> %s, c.id LIMIT %s",
+            f"""
+            SELECT {_HIT_COLS}, top.score
+            FROM (SELECT v.file_id, v.ord, 1 - (v.vector <=> %s) AS score
+                  FROM files f JOIN chunk_vectors v ON v.file_id = f.id
+                  WHERE {where} AND f.embedder = %s AND vector_dims(v.vector) = %s
+                  ORDER BY v.vector <=> %s, v.file_id, v.ord LIMIT %s) top
+            JOIN chunks c ON c.file_id = top.file_id AND c.ord = top.ord
+            JOIN files f ON f.id = c.file_id
+            ORDER BY top.score DESC, c.id
+            """,
             (q, *args, embedder, len(q), q, limit),
         )
         return [ChunkHit(*r) for r in rows]
 
     def iter_text(self, workspace, flt, literals=None) -> Iterator[tuple[str, str]]:
-        """Keyset pagination: no transaction or connection is held between yields."""
+        """Stream texts in path order; no transaction or connection is held between yields."""
         where, args = self._where(workspace, flt)
-        patterns = _like_patterns(literals) if self._prefilter else []
-        sql = "SELECT f.id, f.path, f.size FROM files f"
+        patterns = _like_patterns(literals, self._trgm_wide) if self._trgm_ok else []
         if patterns:
-            sql += " JOIN file_text t ON t.file_id = f.id"
-            where += " AND t.text ILIKE %s" * len(patterns)
-        else:
-            where += " AND f.lines IS NOT NULL"
-        sql += f" WHERE {where} AND f.path > %s ORDER BY f.path LIMIT %s"
-        after = ""  # sorts before every path
-        while True:
-            page = self._query(sql, (*args, *patterns, after, _PAGE))
-            start = 0
-            while start < len(page):
-                end, size = start + 1, page[start][2]
-                while end < min(len(page), start + _BATCH_FILES) and size < _BATCH_BYTES:
-                    size += page[end][2]
-                    end += 1
-                texts = dict(
+            with self._write() as c:
+                # The planner ignores the cost of de-TOASTing a text to evaluate ILIKE and
+                # would rather read every text than use the trigram index: leave it no
+                # choice. The LIMIT bounds the work when the literals are common.
+                c.execute("SET LOCAL enable_seqscan = off")
+                c.execute("SET LOCAL enable_indexscan = off")
+                likes = " AND ".join(["text ILIKE %s"] * len(patterns))
+                ids = c.execute(
+                    f"SELECT file_id FROM file_text WHERE {likes} LIMIT %s", (*patterns, _PAGE + 1)
+                ).fetchall()
+            if len(ids) <= _PAGE:  # few files (in any workspace) contain the literals
+                yield from self._texts(
                     self._query(
-                        "SELECT file_id, text FROM file_text WHERE file_id = ANY(%s)",
-                        ([r[0] for r in page[start:end]],),
+                        "SELECT f.id, f.path, f.size FROM files f "
+                        f"WHERE f.id = ANY(%s) AND {where} ORDER BY f.path",
+                        ([i for (i,) in ids], *args),
                     )
                 )
-                for file_id, path, _ in page[start:end]:
-                    if file_id in texts:  # else: deleted or replaced meanwhile
-                        yield path, texts.pop(file_id)
-                start = end
+                return
+        # No usable literal, or too common for the index to help: walk the files in
+        # path order (keyset pagination) and leave the matching to the caller.
+        after = ""
+        while True:
+            page = self._query(
+                f"SELECT f.id, f.path, f.size FROM files f WHERE {where} "
+                "AND f.lines IS NOT NULL AND f.path > %s ORDER BY f.path LIMIT %s",
+                (*args, after, _PAGE),
+            )
+            yield from self._texts(page)
             if len(page) < _PAGE:
                 return
             after = page[-1][1]
 
+    def _texts(self, files: list[tuple]) -> Iterator[tuple[str, str]]:
+        """Yield `(path, text)` for `(id, path, size)` rows, a few MB per round trip."""
+        start = 0
+        while start < len(files):
+            end, size = start + 1, files[start][2]
+            while end < min(len(files), start + _BATCH_FILES) and size < _BATCH_BYTES:
+                size += files[end][2]
+                end += 1
+            texts = dict(
+                self._query(
+                    "SELECT file_id, text FROM file_text WHERE file_id = ANY(%s)",
+                    ([f[0] for f in files[start:end]],),
+                )
+            )
+            for file_id, path, _ in files[start:end]:
+                if file_id in texts:  # else it was deleted or replaced meanwhile
+                    yield path, texts.pop(file_id)
+            start = end
+
     # -- maintenance -------------------------------------------------------
     def files_to_embed(self, embedder, limit=100) -> list[tuple[str, str]]:
-        return self._query(
+        return self._query(  # newest first: fresh uploads do not queue behind a long backlog
             "SELECT workspace, path FROM files WHERE status = %s AND chunks > 0 "
-            "AND embedder IS DISTINCT FROM %s LIMIT %s",
+            "AND embedder IS DISTINCT FROM %s ORDER BY id DESC LIMIT %s",
             (READY, embedder, limit),
         )
 
     def pending_files(self, limit=1000) -> list[tuple[str, str]]:
         return self._query(
-            "SELECT workspace, path FROM files WHERE status = 'pending' LIMIT %s", (limit,)
+            "SELECT workspace, path FROM files WHERE status = 'pending' ORDER BY id DESC LIMIT %s",
+            (limit,),
         )
 
     def stats(self, workspace) -> dict:
-        with self._pool.connection() as conn:
-            files, size, chunks, pending, failed = conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(size), 0)::bigint, "
-                "COALESCE(SUM(chunks), 0)::bigint, COUNT(*) FILTER (WHERE status = 'pending'), "
-                "COUNT(*) FILTER (WHERE status = 'failed') FROM files WHERE workspace = %s",
-                (workspace,),
-            ).fetchone()
-            embedded = conn.execute(
-                "SELECT COUNT(*) FROM chunks c JOIN files f ON f.id = c.file_id "
-                "WHERE f.workspace = %s AND c.vector IS NOT NULL",
-                (workspace,),
-            ).fetchone()[0]
+        files, size, chunks, pending, failed, embedded = self._query(
+            "SELECT COUNT(*), COALESCE(SUM(size), 0)::bigint, COALESCE(SUM(chunks), 0)::bigint, "
+            "COUNT(*) FILTER (WHERE status = 'pending'), COUNT(*) FILTER (WHERE status = 'failed'), "
+            "(SELECT COUNT(*) FROM chunk_vectors v JOIN files f ON f.id = v.file_id "
+            " WHERE f.workspace = %s) FROM files WHERE workspace = %s",
+            (workspace, workspace),
+        )[0]
         return {"files": files, "bytes": size, "chunks": chunks, "embedded_chunks": embedded,
                 "pending": pending, "failed": failed}  # fmt: skip
 
@@ -563,16 +617,12 @@ class PostgresIndex(Index):
         )
 
     def find_key(self, token_hash: str) -> ApiKey | None:
-        rows = self._query(
-            f"SELECT {_KEY_COLS} FROM api_keys WHERE token_hash = %s", (token_hash,)
-        )
+        rows = self._query(f"SELECT {_KEY_COLS} FROM api_keys WHERE token_hash = %s", (token_hash,))
         return ApiKey(*rows[0]) if rows else None
 
     def list_keys(self) -> list[ApiKey]:
-        return [
-            ApiKey(*r)
-            for r in self._query(f"SELECT {_KEY_COLS} FROM api_keys ORDER BY created_at")
-        ]
+        rows = self._query(f"SELECT {_KEY_COLS} FROM api_keys ORDER BY created_at")
+        return [ApiKey(*r) for r in rows]
 
     def delete_key(self, key_id: str) -> bool:
         return bool(self._query("DELETE FROM api_keys WHERE id = %s RETURNING id", (key_id,)))
