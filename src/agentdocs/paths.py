@@ -138,5 +138,7 @@ def path_filter(path: str | None = None, glob: str | None = None) -> PathFilter:
                 prefix = static
         else:
             body = glob_to_regex(glob)[1:-1]
-            regex = "^" + re.escape(prefix) + "(?:.*/)?" + body + "$"
+            if not body.startswith("(?:.*/)?"):  # `**/x` already matches at any depth
+                body = "(?:.*/)?" + body
+            regex = "^" + re.escape(prefix) + body + "$"
     return PathFilter(prefix=prefix, regex=regex)

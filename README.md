@@ -230,14 +230,14 @@ with 256-dimensional vectors.
 
 | Operation | p50 |
 |---|---:|
-| `search`, hybrid | 7 ms |
-| `search`, keyword only | 4 ms |
-| `search`, semantic only | 2 ms |
+| `search`, hybrid | 10 ms |
+| `search`, keyword only | 5 ms |
+| `search`, semantic only | 4 ms |
 | `grep` for a literal (trigram index) | 0.2 ms |
 | `grep` for a regex with literals (trigram index) | 3 ms |
-| `grep` for a regex with no usable literal (full scan) | 126 ms |
+| `grep` for a regex with no usable literal (full scan) | 159 ms |
 | `read` 200 lines | < 0.1 ms |
-| Ingest, single thread, excluding model inference | 162 files/s |
+| Ingest, single thread, excluding model inference | 138 files/s |
 
 The corpus is synthetic (Zipf-distributed vocabulary) and vectors come from the
 built-in hashing embedder, so these numbers measure the storage and retrieval

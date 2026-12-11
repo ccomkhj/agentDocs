@@ -105,17 +105,24 @@ _REGEXP_TIMEOUT = 0.2  # seconds per path; glob regexes can backtrack badly
 
 
 @functools.lru_cache(maxsize=256)
-def _compile(pattern: str) -> regex.Pattern:
-    return regex.compile(pattern)
+def _matcher(pattern: str):
+    """A compiled path regex. `re` is the fastest; patterns with several
+    unbounded quantifiers can backtrack badly, so those run under a timeout."""
+    if pattern.count("*") + pattern.count(",}") <= 2:
+        return re.compile(pattern).search
+    rx = regex.compile(pattern)
+
+    def search(value: str):
+        try:
+            return rx.search(value, timeout=_REGEXP_TIMEOUT)
+        except TimeoutError:
+            return None
+
+    return search
 
 
 def _regexp(pattern: str, value: str | None) -> bool:
-    if value is None:
-        return False
-    try:
-        return _compile(pattern).search(value, timeout=_REGEXP_TIMEOUT) is not None
-    except TimeoutError:
-        return False
+    return value is not None and _matcher(pattern)(value) is not None
 
 
 def _record(row: sqlite3.Row | tuple) -> FileRecord:
@@ -515,13 +522,16 @@ class SqliteIndex(Index):
             top = top[np.argsort(-scores[top], kind="stable")]
             by_id = {}
             marks = ",".join("?" * len(top))
-            for r in c.execute(
-                "SELECT c.id, f.path, c.start_line, c.end_line, x.text, x.heading "
+            # The owner is re-checked here (not in SQL, which would turn the id
+            # lookup into a scan of the workspace's files).
+            for *row, owner in c.execute(
+                "SELECT c.id, f.path, c.start_line, c.end_line, x.text, x.heading, f.workspace "
                 "FROM chunks c JOIN files f ON f.id = c.file_id "
-                f"JOIN chunks_fts x ON x.rowid = c.id WHERE c.id IN ({marks}) AND f.workspace = ?",
-                [*(int(ids[i]) for i in top), workspace],
+                f"JOIN chunks_fts x ON x.rowid = c.id WHERE c.id IN ({marks})",
+                [int(ids[i]) for i in top],
             ):
-                by_id[r[0]] = r
+                if owner == workspace:
+                    by_id[row[0]] = row
         return [
             ChunkHit(*by_id[int(ids[i])], float(scores[i])) for i in top if int(ids[i]) in by_id
         ]
