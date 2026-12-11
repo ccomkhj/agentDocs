@@ -153,26 +153,31 @@ class OpenAIEmbedder(Embedder):
         )
         self.batch_size = 64
 
-    def _post(self, texts: list[str]) -> list[list[float]]:
+    def _post(self, texts: list[str], attempts: int = 5) -> list[list[float]]:
         body = json.dumps({"model": self.model_name, "input": texts}).encode()
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         req = urllib.request.Request(f"{self.base_url}/embeddings", body, headers)
-        for attempt in range(5):
+        for attempt in range(attempts):
             try:
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     data = json.load(resp)["data"]
                 return [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
             except urllib.error.HTTPError as e:
-                if e.code not in (408, 429, 500, 502, 503, 504) or attempt == 4:
+                if e.code not in (408, 429, 500, 502, 503, 504) or attempt == attempts - 1:
                     detail = e.read().decode("utf-8", "replace")[:300]
                     raise RuntimeError(f"embeddings API error {e.code}: {detail}") from e
             except (urllib.error.URLError, TimeoutError) as e:
-                if attempt == 4:
+                if attempt == attempts - 1:
                     raise RuntimeError(f"embeddings API unreachable: {e}") from e
             time.sleep(min(2**attempt, 20))
         raise RuntimeError("unreachable")  # pragma: no cover
+
+    def embed_query(self, text: str) -> np.ndarray:
+        # Someone is waiting for this one: a single quick retry, not a long back-off.
+        vectors = self._post([text[:MAX_EMBED_CHARS] or " "], attempts=2)
+        return _unit(np.asarray(vectors, dtype=np.float32))[0]
 
     def embed_documents(self, texts: list[str]) -> np.ndarray:
         out: list[list[float]] = []

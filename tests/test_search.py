@@ -149,3 +149,32 @@ def test_a_failing_embedder_is_not_retried_on_every_query(corpus, monkeypatch):
     corpus.engine._embed_down_until = 0
     corpus.search("refund")
     assert len(calls) == 2
+
+
+def test_files_uploaded_during_an_embedder_outage_are_embedded_afterwards(drive):
+    import time
+
+    engine, real = drive.engine, drive.engine.embedder
+
+    class Flaky(Embedder):
+        id, down = real.id, True
+
+        def embed_documents(self, texts):
+            if self.down:
+                raise RuntimeError("down")
+            return real.embed_documents(texts)
+
+        def embed_query(self, text):
+            return self.embed_documents([text])[0]
+
+    engine.embedder = flaky = Flaky()
+    drive.write("/a.txt", "My cat sleeps all day.\n")
+    drive.write("/b.txt", "The kitten plays.\n")  # inside the retry window: not even tried
+    assert drive.stats()["embedded_chunks"] == 0 and drive.stat("/a.txt").status == "ready"
+    flaky.down = False
+    engine._embed_down_until = 0
+    drive.search("feline")  # the first query that gets through triggers the catch-up
+    deadline = time.time() + 10
+    while drive.stats()["embedded_chunks"] < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert {h.path for h in drive.search("feline", mode="semantic").hits} == {"/a.txt", "/b.txt"}

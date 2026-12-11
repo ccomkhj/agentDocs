@@ -9,6 +9,7 @@ a small filesystem-shaped surface (`ls`, `glob`, `read`, `grep`, `search`,
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -115,7 +116,8 @@ class Engine:
             embedder = make_embedder(self.settings.embeddings)
         self.embedder: Embedder | None = embedder  # type: ignore[assignment]
         self._embed_error: str | None = None  # last failure, surfaced in search notes
-        self._embed_down_until = 0.0  # monotonic time before which queries skip the embedder
+        self._embed_down_until = 0.0  # monotonic time before which the embedder is not called
+        self._embed_backlog = False  # files were indexed without vectors meanwhile
         self._pool = ThreadPoolExecutor(
             max_workers=max(1, self.settings.workers), thread_name_prefix="agentdocs-index"
         )
@@ -154,13 +156,26 @@ class Engine:
             self.embedder.embed_query("warm up")
             log.info("embedding model ready: %s", self.embedder.id)
         except Exception as e:
-            self._embed_error = str(e) or type(e).__name__
+            self._embedder_failed(e)
             log.warning(
                 "embedding model %s is unavailable (%s); serving keyword search only",
                 self.embedder.id, self._embed_error,
             )  # fmt: skip
             return
         self.reembed()
+
+    def _embedder_failed(self, e: Exception) -> None:
+        """Stop calling the embedder for a while: an outage must not slow every request."""
+        self._embed_error = str(e) or type(e).__name__
+        self._embed_down_until = time.monotonic() + EMBED_RETRY_AFTER
+        self._embed_backlog = True
+
+    def _embedder_ok(self) -> None:
+        self._embed_error = None
+        if self._embed_backlog and not self._closed:
+            self._embed_backlog = False
+            with contextlib.suppress(RuntimeError):  # shutting down
+                self._pool.submit(self.reembed)  # catch up on what the outage skipped
 
     def reembed(self, batch: int = 50) -> int:
         """Embed files whose vectors are missing or from another model. Returns files done."""
@@ -219,13 +234,14 @@ class Engine:
         """Vectors for chunks, or None when semantic indexing is unavailable."""
         if self.embedder is None or not chunks:
             return None
+        if time.monotonic() < self._embed_down_until:
+            self._embed_backlog = True
+            return None
         name = paths.basename(path)
         # Give each chunk its context: where it lives and under which headings.
         inputs = [f"{name}\n{c.heading}\n{c.text}".strip() for c in chunks]
         try:
             vectors = self.embedder.embed_documents(inputs)
-            self._embed_error = None
-            return vectors
         except Exception as e:
             if self._embed_error is None:
                 log.warning(
@@ -233,8 +249,10 @@ class Engine:
                     "Files are embedded automatically once the model is available.",
                     self.embedder.id, e,
                 )  # fmt: skip
-            self._embed_error = str(e) or type(e).__name__
+            self._embedder_failed(e)
             return None
+        self._embedder_ok()
+        return vectors
 
     def _process(self, workspace: str, rec: FileRecord, data: bytes) -> None:
         """Extract, chunk, embed and index one stored file."""
@@ -288,11 +306,12 @@ class Engine:
         if time.monotonic() < self._embed_down_until:
             raise RuntimeError(self._embed_error or "embedding model unavailable")
         try:
-            return self.embedder.embed_query(query)
+            vector = self.embedder.embed_query(query)
         except Exception as e:
-            self._embed_error = str(e) or type(e).__name__
-            self._embed_down_until = time.monotonic() + EMBED_RETRY_AFTER
+            self._embedder_failed(e)
             raise
+        self._embedder_ok()
+        return vector
 
 
 class Drive:
