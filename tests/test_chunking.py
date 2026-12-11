@@ -1,0 +1,55 @@
+from agentdocs.chunking import chunk_text
+
+
+def test_empty():
+    assert chunk_text("") == []
+    assert chunk_text("\n\n  \n") == []
+
+
+def test_short_text_is_one_chunk_with_exact_lines():
+    chunks = chunk_text("alpha\nbeta\ngamma\n")
+    assert len(chunks) == 1
+    assert (chunks[0].start_line, chunks[0].end_line) == (1, 3)
+    assert chunks[0].text == "alpha\nbeta\ngamma"
+
+
+def test_line_ranges_always_point_at_the_chunk_text():
+    lines = [f"line {i} " + "word " * (i % 9) for i in range(1, 400)]
+    text = "\n".join(lines)
+    chunks = chunk_text(text, target=300, hard_max=600, overlap=60)
+    assert len(chunks) > 10
+    for c in chunks:
+        assert c.text == "\n".join(lines[c.start_line - 1 : c.end_line])
+        assert len(c.text) <= 600
+    # Every line is covered, in order, with only small overlaps.
+    covered = set()
+    for c in chunks:
+        covered.update(range(c.start_line, c.end_line + 1))
+    assert covered == set(range(1, 400))
+    assert [c.ord for c in chunks] == list(range(len(chunks)))
+
+
+def test_headings_start_chunks_and_build_a_trail():
+    body = "\n".join("Some sentence about the topic." for _ in range(20))
+    text = f"# Guide\n{body}\n## Install\n{body}\n### Linux\n{body}\n## Usage\n{body}\n"
+    chunks = chunk_text(text, target=400, hard_max=800)
+    by_heading = {c.heading for c in chunks}
+    assert {"Guide", "Guide > Install", "Guide > Install > Linux", "Guide > Usage"} <= by_heading
+    starts = [c.text.split("\n", 1)[0] for c in chunks]
+    assert "## Install" in starts and "### Linux" in starts and "## Usage" in starts
+
+
+def test_hash_inside_code_fence_is_not_a_heading():
+    text = "# Real\n```sh\n# just a comment\necho hi\n```\nafter\n"
+    (chunk,) = chunk_text(text)
+    assert chunk.heading == "Real"
+
+
+def test_enormous_single_line_is_split_but_keeps_its_line_number():
+    text = "first\n" + "x" * 10_000 + "\nlast"
+    chunks = chunk_text(text, target=1000, hard_max=2000)
+    assert all(len(c.text) <= 2000 for c in chunks)
+    assert sum(c.text.count("x") for c in chunks) == 10_000
+    assert all(c.start_line <= 2 <= c.end_line for c in chunks)
+    assert chunks[0].start_line == 1
+    assert chunks[-1].end_line == 3

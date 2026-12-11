@@ -1,0 +1,84 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentdocs-server"
+dynamic = ["version"]
+description = "A cloud drive for AI agents: self-hosted file storage with hybrid search (BM25 + vectors + regex) over MCP."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "agentDocs contributors" }]
+keywords = ["mcp", "agents", "rag", "hybrid-search", "file-storage", "llm", "bm25", "vector-search", "grep"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Indexing",
+]
+dependencies = [
+    "mcp>=2,<3",
+    "starlette>=0.40",
+    "uvicorn>=0.31",
+    "click>=8.1",
+    "numpy>=1.26",
+    "regex>=2024.4.16",
+    # Document parsers (pure Python).
+    "pypdf>=4",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "openpyxl>=3.1",
+    # Local, CPU-only embeddings with no API key (static models, a few MB).
+    "model2vec>=0.4",
+]
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.34"]
+postgres = ["psycopg[binary,pool]>=3.2", "pgvector>=0.3"]
+fastembed = ["fastembed>=0.4"]
+all = ["agentdocs-server[s3,postgres,fastembed]"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "moto[s3]>=5",
+    "boto3>=1.34",
+]
+
+[project.scripts]
+agentdocs = "agentdocs.cli:main"
+agentdocs-server = "agentdocs.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ccomkhj/agentDocs"
+Issues = "https://github.com/ccomkhj/agentDocs/issues"
+
+[tool.hatch.version]
+path = "src/agentdocs/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentdocs"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501", "B008", "SIM108"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agentdocs", "helpers"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-q"
