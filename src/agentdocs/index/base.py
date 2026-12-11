@@ -18,15 +18,27 @@ from ..models import ApiKey, Chunk, ChunkHit, DirEntry, FileRecord, PathFilter
 _WORD = re.compile(r"\w+", re.UNICODE)
 _PHRASE = re.compile(r'"([^"]+)"')
 MAX_QUERY_TERMS = 32
+STOPWORDS = frozenset(
+    "a an and are as at be but by can do does did for from had has have how i if in into is it "
+    "its me my no not of on or our should so than that the their them then there these they "
+    "this to was we were what when where which who whom why will with would you your".split()
+)
 
 
 def query_terms(query: str) -> tuple[list[str], list[str]]:
-    """Split a free-text query into (words, quoted phrases), lowercased."""
+    """Split a free-text query into (words, quoted phrases), lowercased.
+
+    English stopwords are removed from the words (never from phrases).
+    """
     phrases = [" ".join(_WORD.findall(p.lower())) for p in _PHRASE.findall(query)]
     words = _WORD.findall(_PHRASE.sub(" ", query).lower())
     seen: set[str] = set()
     uniq = [w for w in words if not (w in seen or seen.add(w))]
-    return uniq[:MAX_QUERY_TERMS], [p for p in phrases if p][:8]
+    # Terms are OR-ed, so function words would match nearly every passage and
+    # add noise to the ranking. Drop them unless the query is nothing else.
+    content = [w for w in uniq if w not in STOPWORDS]
+    phrases = [p for p in phrases if p][:8]
+    return (content if content or phrases else uniq)[:MAX_QUERY_TERMS], phrases
 
 
 class Index(ABC):

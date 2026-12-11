@@ -75,7 +75,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["E501", "B008", "SIM108"]
+ignore = ["E501", "B008", "SIM108", "SIM905"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agentdocs", "helpers"]

@@ -353,3 +353,15 @@ def test_api_keys(index):
     assert index.delete_key(key.id) is True
     assert index.delete_key(key.id) is False
     assert index.find_key(token_hash) is None
+
+
+def test_query_terms():
+    from agentdocs.index.base import query_terms
+
+    assert query_terms("What happens when a card payment FAILS?") == (
+        ["happens", "card", "payment", "fails"], [])  # fmt: skip
+    assert query_terms('refund "terms of service" refund') == (["refund"], ["terms of service"])
+    assert query_terms("to be or not to be") == (["to", "be", "or", "not"], [])  # all stopwords
+    assert query_terms('"to be"') == ([], ["to be"])
+    assert query_terms("  ") == ([], [])
+    assert len(query_terms(" ".join(f"w{i}" for i in range(100)))[0]) == 32
