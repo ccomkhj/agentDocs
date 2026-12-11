@@ -45,16 +45,18 @@ s3 = ["boto3>=1.34"]
 postgres = ["psycopg[binary,pool]>=3.2", "pgvector>=0.3"]
 fastembed = ["fastembed>=0.4"]
 all = ["agentdocs-server[s3,postgres,fastembed]"]
+
+[project.scripts]
+agentdocs = "agentdocs.cli:main"
+agentdocs-server = "agentdocs.cli:main"
+
+[dependency-groups]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
     "moto[s3]>=5",
     "boto3>=1.34",
 ]
-
-[project.scripts]
-agentdocs = "agentdocs.cli:main"
-agentdocs-server = "agentdocs.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ccomkhj/agentDocs"
