@@ -18,6 +18,7 @@ and set through environment variables (most also exist as CLI flags; run
 | `AGENTDOCS_MAX_FILE_MB` | `100` | Upload size limit. |
 | `AGENTDOCS_CHUNK_SIZE` | `1200` | Target chunk size in characters. Run `agentdocs reindex` after changing it. |
 | `AGENTDOCS_WORKERS` | `2` | Background indexing threads. |
+| `AGENTDOCS_MIN_SIMILARITY` | `0.15` | Semantic matches below this cosine similarity are never returned. `0` disables the cut-off. |
 | `AGENTDOCS_CORS_ORIGINS` | (unset) | Comma-separated origins allowed to call the API from a browser. The bundled UI needs none. |
 
 Client-side variables for the CLI: `AGENTDOCS_URL` (talk to a remote server),

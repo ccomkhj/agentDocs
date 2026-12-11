@@ -73,10 +73,11 @@ elsewhere.
 
 **Hybrid search** runs the lexical and the semantic retriever to depth
 `max(4 × limit, 40)`, then fuses them with reciprocal rank fusion
-(`score = Σ 1 / (60 + rank)`, scaled so rank 1 in every list is 1.0). Semantic
-hits scoring under half of the best semantic hit are dropped as noise, at most
-three passages per file are returned by default, and ties favour passages with
-a keyword match.
+(`score = Σ 1 / (60 + rank)`, scaled so rank 1 in every list is 1.0; a passage
+only one of the two retrievers found tops out at 0.5). Semantic hits scoring
+under half of the best semantic hit, or under `AGENTDOCS_MIN_SIMILARITY`, are
+dropped as noise, at most three passages per file are returned by default, and
+ties favour passages with a keyword match.
 
 **grep** is line-oriented regex search over extracted text. Scanning every byte
 of a drive does not scale, so `regex_literals.required_literals` parses the

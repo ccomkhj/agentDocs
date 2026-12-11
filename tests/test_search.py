@@ -102,3 +102,27 @@ def test_keyword_only_engine(tmp_path):
         res = d.search("alpha")
         assert res.mode == "keyword" and res.hits[0].path == "/a.md"
         assert d.stats()["embeddings"] is None and d.stats()["embedded_chunks"] == 0
+
+
+def test_hybrid_score_reflects_how_many_retrievers_agreed(corpus):
+    # Found by meaning only: half of the best possible score, never "1.00".
+    only_semantic = corpus.search("reimbursement").hits[0]
+    assert only_semantic.keyword_rank is None and only_semantic.score == pytest.approx(0.5)
+    both = corpus.search("retry backoff").hits[0]
+    assert both.score > 0.5
+    # A single-retriever mode is scored against itself.
+    assert corpus.search("feline", mode="semantic").hits[0].score == pytest.approx(1.0)
+
+
+def test_weak_semantic_matches_are_dropped(tmp_path):
+    from agentdocs.service import Engine
+    from helpers import ConceptEmbedder, make_settings
+
+    def top(min_similarity):
+        settings = make_settings(tmp_path / str(min_similarity), min_similarity=min_similarity)
+        with Engine(settings, embedder=ConceptEmbedder()) as engine:
+            drive = engine.drive()
+            drive.write("/pets.txt", "My cat sleeps all day and the dog chases refunds.\n")
+            return drive.search("feline", mode="semantic").hits
+
+    assert top(0.0) and not top(0.999)

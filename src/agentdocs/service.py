@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 DEFAULT_WORKSPACE = "default"
 _WORKSPACE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _RRF_K = 60
+_MARKDOWN_EXTENSIONS = {"md", "markdown", "mdx", "qmd", "rmd", "txt", "text"}
 # Content types that say nothing about the file (what curl and browsers send by default).
 _GENERIC_TYPES = {"", "application/octet-stream", "application/x-www-form-urlencoded",
                   "multipart/form-data", "binary/octet-stream"}  # fmt: skip
@@ -215,8 +216,15 @@ class Engine:
         """Extract, chunk, embed and index one stored file."""
         try:
             parsed = parse(paths.basename(rec.path), data, rec.content_type)
-            chunks = chunk_text(parsed.text or "", target=self.settings.chunk_size,
-                                hard_max=self.settings.chunk_size * 2)  # fmt: skip
+            # Converted documents come out as Markdown; in code and config
+            # files a leading `#` is a comment, not a heading.
+            ext = rec.path.rsplit("/", 1)[-1].rpartition(".")[2].lower()
+            chunks = chunk_text(
+                parsed.text or "",
+                target=self.settings.chunk_size,
+                hard_max=self.settings.chunk_size * 2,
+                headings=parsed.kind != "text" or ext in _MARKDOWN_EXTENSIONS,
+            )
             if not chunks:
                 # No text (image, archive, scan...): still findable by its name.
                 chunks = [Chunk(0, 0, 0, "", "")]
@@ -294,6 +302,7 @@ class Drive:
             metadata=metadata or {},
             updated_at=now(),
         )
+        self._check_free(path)
         self._blobs.put(rec.blob_key, data)
         try:
             old = self._index.put_file(self.workspace, rec)
@@ -363,14 +372,18 @@ class Drive:
         src, dst = paths.normalize(src), paths.normalize(dst)
         if src == dst:
             raise InvalidRequest("source and destination are the same")
+        if dst.startswith(src + "/"):
+            raise InvalidRequest(f"cannot move {src} into itself")
         if self._index.get_file(self.workspace, src) is not None:
+            self._check_free(dst)
             self._index.move_file(self.workspace, src, dst)
             return 1
-        if dst.startswith(src + "/"):
-            raise InvalidRequest("cannot move a directory into itself")
         files = self._all_files(PathFilter(prefix=src + "/"))
         if not files:
             raise NotFound(f"no such file or directory: {src}")
+        self._check_free(dst, moving=src)
+        if self._index.get_file(self.workspace, dst) is not None:
+            raise Conflict(f"destination already exists: {dst}")
         targets = [dst + f.path[len(src) :] for f in files]
         for target in targets:
             if self._index.get_file(self.workspace, target) is not None:
@@ -433,7 +446,7 @@ class Drive:
                 raise NotFound(f"no such file or directory: {prefix[:-1]}")
             return [DirEntry(paths.basename(rec.path), rec.path, False, rec.size, 1,
                              rec.updated_at, rec.kind, rec.lines, rec.status)]  # fmt: skip
-        return sorted(entries, key=lambda e: (not e.is_dir, e.name))
+        return sorted(entries, key=lambda e: (not e.is_dir, e.name.casefold(), e.name))
 
     def glob(
         self, pattern: str, path: str = "/", *, limit: int = 1000, order: str = "updated"
@@ -503,7 +516,9 @@ class Drive:
                     # Vector search always returns its k nearest, however far.
                     # Drop the clearly unrelated tail relative to the best hit.
                     if semantic:
-                        floor = semantic[0].score * _SEMANTIC_FLOOR
+                        floor = max(
+                            semantic[0].score * _SEMANTIC_FLOOR, engine.settings.min_similarity
+                        )
                         semantic = [h for h in semantic if h.score >= floor and h.score > 0]
                 except Exception as e:
                     engine._embed_error = str(e) or type(e).__name__
@@ -515,7 +530,10 @@ class Drive:
 
         fused: dict[int, SearchHit] = {}
         retrievers = (("keyword_rank", keyword), ("semantic_rank", semantic))
-        active = sum(1 for _, hits in retrievers if hits) or 1
+        # Scores are relative to the best possible outcome: rank 1 in every
+        # retriever that ran. In hybrid mode a passage found by only one of
+        # the two therefore tops out at 0.5.
+        ran = 2 if mode == "hybrid" else 1
         for attr, hits in retrievers:
             for rank, h in enumerate(hits, start=1):
                 hit = fused.get(h.chunk_id)
@@ -524,8 +542,8 @@ class Drive:
                         h.path, h.start_line, h.end_line, h.text, h.heading, 0.0
                     )
                 setattr(hit, attr, rank)
-                # Reciprocal rank fusion, scaled so that rank 1 everywhere == 1.0.
-                hit.score += (_RRF_K + 1) / (_RRF_K + rank) / active
+                # Reciprocal rank fusion.
+                hit.score += (_RRF_K + 1) / (_RRF_K + rank) / ran
         # On a tie, exact-term evidence wins over similarity alone.
         ranked = sorted(
             fused.values(),
@@ -616,6 +634,22 @@ class Drive:
         return result
 
     # -- internals ---------------------------------------------------------
+    def _check_free(self, path: str, *, moving: str | None = None) -> None:
+        """Refuse a path that would make one name both a file and a directory.
+
+        `moving` is a directory being renamed; its own files do not count.
+        """
+        parts = path.split("/")
+        for i in range(2, len(parts)):
+            parent = "/".join(parts[:i])
+            if self._index.get_file(self.workspace, parent) is not None:
+                raise Conflict(f"{parent} is a file, so nothing can be stored under it")
+        for inside in self._index.list_files(
+            self.workspace, PathFilter(prefix=path + "/"), limit=2
+        ):
+            if moving is None or not inside.path.startswith(moving + "/"):
+                raise Conflict(f"{path} is a directory")
+
     def _all_files(self, flt: PathFilter) -> list[FileRecord]:
         out: list[FileRecord] = []
         while True:

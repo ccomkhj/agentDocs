@@ -72,7 +72,7 @@ def test_read_only_server_hides_write_tools(corpus):
 def test_search_output(corpus):
     text = call(corpus, "search", query="reimbursement")
     assert text.startswith("1 passage for 'reimbursement' (hybrid search)")
-    assert "[1] /handbook/payments.md:1-8  (score 1.00, semantic)  § Payments\n# Payments" in text
+    assert "[1] /handbook/payments.md:1-8  (score 0.50, semantic)  § Payments\n# Payments" in text
     assert "money back within 30 days" in text
     assert "No results" in call(corpus, "search", query="zzzqqq", mode="keyword")
     by_name = call(corpus, "search", query="logo", mode="keyword")

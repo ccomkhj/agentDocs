@@ -19,7 +19,7 @@
 :root {
   --bg: #fafafb; --surface: #ffffff; --subtle: #f4f5f7; --hover: #f1f2f5;
   --border: #e6e7eb; --border-strong: #d3d5db;
-  --text: #16181d; --text-2: #5a6070; --text-3: #7b8190;
+  --text: #16181d; --text-2: #5a6070; --text-3: #6d7382;
   --accent: #4f5fdb; --accent-strong: #4150c7; --accent-text: #3d4cc2; --accent-bg: #eef0fd; --mark: #dfe3ff;
   --danger: #c2362f; --danger-bg: #fdefee; --ok: #1d8a54;
   --shadow: 0 1px 2px rgba(16, 20, 30, .05);
@@ -33,7 +33,7 @@
   --bg: #0d0e11; --surface: #131519; --subtle: #1a1c22; --hover: #1c1f26;
   --border: #25282f; --border-strong: #363a44;
   --text: #e9eaee; --text-2: #a3a8b5; --text-3: #7d8391;
-  --accent: #6c7bf2; --accent-strong: #7f8cf5; --accent-text: #a5aeff; --accent-bg: #1b1f3d; --mark: #2c3368;
+  --accent: #5a69e8; --accent-strong: #6b79ee; --accent-text: #a5aeff; --accent-bg: #1b1f3d; --mark: #2c3368;
   --danger: #f0736c; --danger-bg: #2c1716; --ok: #4cc38a;
   --shadow: 0 1px 2px rgba(0, 0, 0, .3);
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3);
@@ -71,11 +71,11 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 1px
 .icon-btn.danger:hover { background: var(--danger-bg); color: var(--danger); }
 
 /* --------------------------------------------------------------- top bar */
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: 9px; font-size: 15px; letter-spacing: -.01em; color: var(--text-2); border-radius: 6px; }
+.topbar { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 760px) minmax(max-content, 1fr); align-items: center; gap: 16px; min-height: 56px; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.brand { display: flex; justify-self: start; align-items: center; gap: 9px; font-size: 15px; letter-spacing: -.01em; color: var(--text-2); border-radius: 6px; }
 .brand b { color: var(--text); font-weight: 650; }
 .brand svg { width: 24px; height: 24px; }
-.search { display: flex; flex: 1; gap: 8px; max-width: 760px; margin-inline: auto; min-width: 0; }
+.search { display: flex; flex: 1; gap: 8px; min-width: 0; }
 .search-field { display: flex; flex: 1; align-items: center; gap: 8px; height: 36px; min-width: 0; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--bg); color: var(--text-3); transition: border-color .12s, box-shadow .12s; }
 .search-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); background: var(--surface); }
 .search-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 14px; }
@@ -86,7 +86,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 1px
 .seg button { height: 30px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font-size: 12.5px; font-weight: 500; }
 .seg button:hover { color: var(--text); }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow), 0 0 0 1px var(--border); }
-.top-actions { display: flex; align-items: center; gap: 6px; }
+.top-actions { display: flex; grid-column: 3; justify-self: end; align-items: center; gap: 6px; }
 .stats { margin-right: 6px; color: var(--text-2); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
 .pill.accent { border-color: transparent; background: var(--accent-bg); color: var(--accent-text); }
@@ -95,6 +95,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 1px
 body.busy #busy { opacity: 1; transition: opacity .1s .25s; animation: busy 1.1s ease-in-out infinite; }
 @keyframes busy { 0% { transform: scaleX(.05); } 60% { transform: scaleX(.8); } 100% { transform: scaleX(1); opacity: 0; } }
 body.signed-out :is(.search, .stats, #connect-btn, #view) { display: none; }
+body.signed-out .top-actions { margin-left: auto; }
 
 /* ----------------------------------------------------------- page layout */
 #view { max-width: 1128px; margin: 0 auto; padding: 22px 24px 96px; outline: 0; }
@@ -137,7 +138,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .state h2 { font-size: 16px; font-weight: 600; }
 .state p { max-width: 460px; color: var(--text-2); }
 .state .btn, .state .snippet { margin-top: 14px; }
-.state .snippet { width: min(560px, 100%); text-align: left; }
+.state .snippet { width: min(640px, 100%); text-align: left; }
 .state img { max-width: 100%; max-height: 420px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 8px; }
 .dashed { border: 1.5px dashed var(--border-strong); border-radius: 12px; background: var(--surface); }
 .inline-error { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid transparent; border-radius: 10px; background: var(--danger-bg); color: var(--danger); }
@@ -188,7 +189,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .grep-body { padding: 6px 0; }
 
 /* ----------------------------------------------------------- file viewer */
-.file-title { position: sticky; top: var(--topbar-h); z-index: 5; display: flex; align-items: center; gap: 12px; margin: -6px -8px 4px; padding: 10px 8px 12px; background: var(--bg); }
+.file-title { position: sticky; top: var(--topbar-h); z-index: 5; display: flex; align-items: center; gap: 12px; margin: -8px -8px 4px; padding: 10px 8px 12px; background: var(--bg); }
 .file-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text-2); }
 .file-icon .i { width: 18px; height: 18px; }
 .file-meta { flex: 1; min-width: 0; }
@@ -219,7 +220,7 @@ dialog::backdrop { background: rgba(12, 14, 20, .5); }
 .form-error { color: var(--danger); font-size: 12.5px; }
 .snippet { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
 .snippet header { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--border); background: var(--subtle); color: var(--text-2); font-size: 12.5px; font-weight: 500; }
-.snippet pre { margin: 0; padding: 11px 12px; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snippet pre { margin: 0; padding: 11px 12px; font-size: 12.5px; line-height: 1.6; overflow-x: auto; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--text-2); font-size: 12.5px; }
 .tools code { padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--subtle); color: var(--text); font-size: 12px; }
 .check { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 12.5px; }
@@ -260,9 +261,9 @@ code, pre, kbd, .code, .grep-row, .lines, .score { font-variant-ligatures: none;
 @media (max-width: 1180px) { .stats { display: none; } }
 @media (max-width: 900px) {
   :root { --topbar-h: 0px; }
-  .topbar { position: static; flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; }
+  .topbar { position: static; display: flex; flex-wrap: wrap; gap: 10px 12px; padding: 10px 14px; }
   .top-actions { margin-left: auto; }
-  .search { order: 3; flex-basis: 100%; max-width: none; }
+  .search { order: 3; flex-basis: 100%; }
   #view { padding: 16px 14px 96px; }
   .files .c-kind { display: none; }
 }
@@ -380,18 +381,16 @@ code, pre, kbd, .code, .grep-row, .lines, .score { font-variant-ligatures: none;
 
 <script>
 'use strict';
-/* ====================================================================
-   agentDocs web UI. Vanilla JS, no dependencies, one file.
-   Everything that comes from the server (names, text, search results) is
-   untrusted: it only ever reaches the DOM through textContent via h().
-   ==================================================================== */
+/* agentDocs web UI: vanilla JS, no dependencies, one file.
+   Everything that comes from the server (names, text, search results) is untrusted:
+   it only ever reaches the DOM as text, through h() and textContent. */
 
 /* ------------------------------------------------------------ helpers */
 const $ = (sel, root = document) => root.querySelector(sel);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const store = {
   get(k) { try { return localStorage.getItem('agentdocs.' + k); } catch { return null; } },
-  set(k, v) { try { v == null ? localStorage.removeItem('agentdocs.' + k) : localStorage.setItem('agentdocs.' + k, v); } catch {} },
+  set(k, v) { try { v ? localStorage.setItem('agentdocs.' + k, v) : localStorage.removeItem('agentdocs.' + k); } catch {} },   // falsy removes
 };
 
 const clean = kids => kids.flat(3).filter(k => k != null && k !== false);   // lets callers write `cond && node`
@@ -444,10 +443,6 @@ function relTime(epoch) {
   return d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric'});
 }
 const fullTime = epoch => new Date(epoch * 1000).toLocaleString();
-function debounce(fn, ms) {
-  let t;
-  return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
-}
 
 // Paths are absolute ("/a/b.md"); directories carry no trailing slash except the root.
 const parentOf = p => p.replace(/\/[^/]*$/, '') || '/';
@@ -537,8 +532,9 @@ async function api(url, opts = {}) {
 }
 const q = params => new URLSearchParams(params).toString();
 
-async function refreshInfo() {
-  try { state.info = await api('/v1/info'); } catch { return; }
+/** Reload drive statistics into the top bar; polls while files are still being indexed. */
+async function refreshInfo(fresh) {
+  try { state.info = fresh || await api('/v1/info'); } catch { return; }
   const {files, chunks, pending, failed, read_only: ro, bytes} = state.info;
   fill($('#stats'),
     h('span', {text: `${plural(files, 'file')} · ${plural(chunks, 'chunk')}`, title: fmtBytes(bytes) + ' stored'}),
@@ -614,29 +610,26 @@ async function render() {
 }
 window.addEventListener('hashchange', () => { inAppNavs++; clearTimeout(typingTimer); render(); });
 
-function breadcrumb(path) {
+/** Breadcrumb for a directory. `linkLast` makes the final crumb a link too (used above an open file). */
+function breadcrumb(path, linkLast) {
   const parts = path.split('/').filter(Boolean);
   const items = [{name: 'Drive', path: '/'}, ...parts.map((name, i) => ({name, path: '/' + parts.slice(0, i + 1).join('/')}))];
   return h('nav', {'aria-label': 'Breadcrumb'}, h('ol', {class: 'crumbs'}, items.map((it, i) => {
-    const last = i === items.length - 1;
+    const last = i === items.length - 1 && !linkLast;
     return h('li', {}, i > 0 && icon('chevron'), last
       ? h('span', {class: 'trunc', 'aria-current': 'page', text: it.name, title: it.name})
       : h('a', {class: 'trunc', href: dirHash(it.path), text: it.name, title: it.name}));
   })));
 }
 const crumbsHead = (path, ...actions) => h('div', {class: 'view-head'}, breadcrumb(path), ...actions);
+const fileCrumbs = path => h('div', {class: 'view-head'}, breadcrumb(parentOf(path), true));
 const errorBox = message => h('div', {class: 'inline-error', role: 'alert'}, icon('alert'), h('span', {text: message}));
 const stateBlock = (iconName, title, text, ...extra) =>
   h('div', {class: 'state'}, icon(iconName), h('h2', {text: title}), text && h('p', {text}), ...extra);
 
 /* ------------------------------------------------------- file browser */
 async function renderDir(route, stale) {
-  let data = null;
-  try {
-    data = await api('/v1/ls?' + q({path: route.path}));
-  } catch (e) {
-    if (e.status !== 404) throw e;
-  }
+  const data = await api('/v1/ls?' + q({path: route.path})).catch(e => { if (e.status !== 404) throw e; });   // undefined: no such folder
   if (stale()) return;
   const actions = canWrite() && h('div', {class: 'head-actions'},
     h('button', {class: 'btn', type: 'button', onclick: () => $('#dir-input').click()}, icon('folder'), 'Upload folder'),
@@ -647,6 +640,8 @@ async function renderDir(route, stale) {
       h('a', {class: 'btn', href: '#/', text: 'Back to Drive'}))));
   }
   if (!data.entries.length) return setView(head, emptyDrive());
+  const byName = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});     // folders first, then natural A-Z
+  data.entries.sort((a, b) => (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1) || byName.compare(a.name, b.name));
   const table = h('table', {class: 'files'},
     h('thead', {}, h('tr', {},
       h('th', {text: 'Name'}), h('th', {class: 'c-kind', text: 'Kind'}), h('th', {class: 'c-num c-lines', text: 'Lines'}),
@@ -909,7 +904,7 @@ const readPage = (path, offset) => api('/v1/read?' + q({path, offset, limit: PAG
 
 function fileHead(file) {
   const meta = [kindLabel(file), fmtBytes(file.size), file.lines != null && plural(file.lines, 'line'), 'modified ' + relTime(file.updated_at)];
-  return [crumbsHead(file.path), h('div', {class: 'file-title'},
+  return [fileCrumbs(file.path), h('div', {class: 'file-title'},
     h('span', {class: 'file-icon'}, icon(iconFor(file))),
     h('div', {class: 'file-meta'}, h('h1', {class: 'trunc', text: baseName(file.path), title: file.path}),
       h('p', {class: 'trunc', text: meta.filter(Boolean).join(' · '), title: fullTime(file.updated_at)})),
@@ -991,7 +986,7 @@ async function renderMissing(route, stale) {
   const isDir = await api('/v1/ls?' + q({path: route.path})).then(() => true, () => false);
   if (stale()) return;
   if (isDir) return location.replace(dirHash(route.path));       // a folder linked without its trailing slash
-  setView(crumbsHead(route.path), h('div', {class: 'panel'}, stateBlock('file', 'File not found',
+  setView(fileCrumbs(route.path), h('div', {class: 'panel'}, stateBlock('file', 'File not found',
     `Nothing is stored at ${route.path}. It may have been moved or deleted.`,
     h('a', {class: 'btn', href: dirHash(parentOf(route.path)), text: 'Open containing folder'}))));
 }
@@ -1011,7 +1006,7 @@ async function renderNoText(file, stale) {
 }
 
 /* ------------------------------------------------------------ uploads */
-const uploads = {items: [], queue: [], active: 0, hideTimer: 0};
+const uploads = {items: [], queue: [], active: 0, hideTimer: 0, refreshTimer: 0};
 const UPLOAD_CONCURRENCY = 4;
 
 function enqueueUploads(list, destDir) {
@@ -1055,13 +1050,16 @@ function putFile(item) {
     xhr.send(item.file);
   });
 }
-const refreshAfterUpload = debounce(() => {
-  refreshInfo();
-  if (state.route.view === 'dir') render();
-  if (!uploads.active && !uploads.queue.length && !uploads.items.some(i => i.status === 'error')) {
-    uploads.hideTimer = setTimeout(clearUploads, 4000);
-  }
-}, 250);
+/** Refresh the listing as uploads land (coalesced), and tidy the panel away once everything succeeded. */
+function refreshAfterUpload() {
+  clearTimeout(uploads.refreshTimer);
+  uploads.refreshTimer = setTimeout(() => {
+    refreshInfo();
+    if (state.route.view === 'dir') render();
+    const idle = !uploads.active && !uploads.queue.length;
+    if (idle && !uploads.items.some(i => i.status === 'error')) uploads.hideTimer = setTimeout(clearUploads, 4000);
+  }, 250);
+}
 function clearUploads() {
   uploads.items = uploads.items.filter(i => i.status === 'queued' || i.status === 'uploading');
   renderUploads();
@@ -1148,7 +1146,7 @@ function snippet(label, text) {
 }
 const mcpUrl = () => location.origin + '/mcp';
 const claudeCommand = key => `claude mcp add --transport http agentdocs ${mcpUrl()}` +
-  (state.info && state.info.auth ? ` --header "Authorization: Bearer ${key}"` : '');
+  (state.info && state.info.auth ? ` \\\n  --header "Authorization: Bearer ${key}"` : '');
 
 function openConnect() {
   const info = state.info, body = $('#connect-body');
@@ -1193,44 +1191,41 @@ function askModal({title, message, label, value, confirm, danger}) {
 /* ------------------------------------------------- sign in and startup */
 function showSignIn(message) {
   state.info = null;
+  $('#signout-btn').hidden = true;
   document.body.classList.add('signed-out');
   $('#signin').hidden = false;
   $('#signin-error').hidden = !message;
   $('#signin-error').textContent = message || '';
   $('#key-input').focus();
 }
-$('#signin-form').addEventListener('submit', async e => {
+$('#signin-form').addEventListener('submit', e => {
   e.preventDefault();
   state.key = $('#key-input').value.trim();
-  try {
-    await api('/v1/info', {quiet: true});
-  } catch (err) {
-    state.key = '';
-    return showSignIn(err.status === 401 ? 'That key was not accepted. Check it and try again.' : err.message);
-  }
-  store.set('key', state.key);
-  $('#key-input').value = '';
-  boot();
+  boot(true);
 });
 $('#signout-btn').addEventListener('click', () => {
-  store.set('key', null);
-  state.key = '';
-  $('#signout-btn').hidden = true;
+  store.set('key', state.key = '');
   fill(view);
   showSignIn('');
 });
 
-async function boot() {
+/** Load /v1/info and start the app; a 401 means the server wants an API key (or a different one). */
+async function boot(fromForm) {
+  let info;
   try {
-    state.info = await api('/v1/info', {quiet: true});
+    info = await api('/v1/info', {quiet: true});
   } catch (e) {
-    if (e.status === 401) return showSignIn(state.key ? 'Your saved API key was rejected.' : '');
-    return setView(errorBox(e.message));
+    if (e.status !== 401) return fromForm ? showSignIn(e.message) : setView(errorBox(e.message));
+    const tried = state.key;
+    store.set('key', state.key = '');
+    return showSignIn(!tried ? '' : fromForm ? 'That key was not accepted. Check it and try again.' : 'Your saved API key was rejected.');
   }
-  document.body.classList.remove('signed-out');
+  store.set('key', state.key);
+  $('#key-input').value = '';
   $('#signin').hidden = true;
   $('#signout-btn').hidden = !state.key;
-  refreshInfo();
+  document.body.classList.remove('signed-out');
+  refreshInfo(info);
   render();
 }
 

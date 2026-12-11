@@ -53,3 +53,10 @@ def test_enormous_single_line_is_split_but_keeps_its_line_number():
     assert all(c.start_line <= 2 <= c.end_line for c in chunks)
     assert chunks[0].start_line == 1
     assert chunks[-1].end_line == 3
+
+
+def test_headings_can_be_turned_off_for_code():
+    text = "# setup\nimport os\n\n# main\nprint(os.name)\n"
+    assert chunk_text(text)[0].heading == "setup"
+    (chunk,) = chunk_text(text, headings=False)
+    assert chunk.heading == "" and (chunk.start_line, chunk.end_line) == (1, 5)

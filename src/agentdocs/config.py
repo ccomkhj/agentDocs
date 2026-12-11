@@ -39,6 +39,8 @@ class Settings:
     max_file_mb: int = 100
     #: Target chunk size in characters.
     chunk_size: int = 1200
+    #: Semantic hits below this cosine similarity are never returned (0 disables).
+    min_similarity: float = 0.15
     #: Background indexing threads.
     workers: int = 2
     #: Extra `Host` header values the MCP endpoint accepts (it always accepts localhost).
@@ -66,6 +68,7 @@ class Settings:
             "max_file_mb": int(_env("MAX_FILE_MB", "0") or 0) or None,
             "chunk_size": int(_env("CHUNK_SIZE", "0") or 0) or None,
             "workers": int(_env("WORKERS", "0") or 0) or None,
+            "min_similarity": float(_env("MIN_SIMILARITY")) if _env("MIN_SIMILARITY") else None,
             "allowed_hosts": _list("ALLOWED_HOSTS"),
             "cors_origins": _list("CORS_ORIGINS"),
         }

@@ -265,3 +265,40 @@ def test_stats(corpus):
     s = corpus.stats()
     assert s["files"] == 6 and s["workspace"] == "default" and s["index"] == "sqlite"
     assert s["embeddings"] == "concept:test" and s["embedded_chunks"] == s["chunks"] > 0
+
+
+def test_a_name_is_never_both_a_file_and_a_directory(drive):
+    drive.write("/billing/invoice.md", "# Invoice\n")
+    drive.write("/notes.txt", "hello\n")
+    with pytest.raises(Conflict, match="is a directory"):
+        drive.write("/billing", "now a file?")
+    with pytest.raises(Conflict, match="is a file"):
+        drive.write("/notes.txt/child.md", "under a file?")
+    with pytest.raises(Conflict, match="is a directory"):
+        drive.move("/notes.txt", "/billing")
+    with pytest.raises(Conflict, match="is a file"):
+        drive.move("/billing", "/notes.txt/billing")
+    with pytest.raises(Conflict):
+        drive.move("/billing", "/notes.txt")
+    with pytest.raises(InvalidRequest):
+        drive.move("/billing", "/billing/archive")
+    # Nothing moved or changed, and ordinary moves still work.
+    assert [e.name for e in drive.ls("/")] == ["billing", "notes.txt"]
+    assert drive.move("/billing", "/billing-2025") == 1
+    assert drive.move("/notes.txt", "/billing-2025/notes.txt") == 1
+    assert drive.exists("/billing-2025/invoice.md") and drive.exists("/billing-2025/notes.txt")
+
+
+def test_ls_sorts_names_case_insensitively(drive):
+    for name in ("b.txt", "A.txt", "c.txt", "Zeta/x.txt", "alpha/x.txt"):
+        drive.write("/" + name, "x")
+    assert [e.name for e in drive.ls("/")] == ["alpha", "Zeta", "A.txt", "b.txt", "c.txt"]
+
+
+def test_code_comments_are_not_headings(drive):
+    drive.write("/deploy.py", "# Deploy script\nimport os\n\n# retry the upload\nprint(os.name)\n")
+    drive.write("/config.yaml", "# Settings\nname: demo\n")
+    drive.write("/guide.md", "# Guide\n\nRead this first.\n")
+    by_path = {h.path: h for h in drive.search("deploy settings guide", mode="keyword").hits}
+    assert by_path["/deploy.py"].heading == "" and by_path["/config.yaml"].heading == ""
+    assert by_path["/guide.md"].heading == "Guide"

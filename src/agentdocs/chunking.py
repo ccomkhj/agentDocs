@@ -16,9 +16,17 @@ _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
 def chunk_text(
-    text: str, *, target: int = 1200, hard_max: int = 2400, overlap: int = 150
+    text: str,
+    *,
+    target: int = 1200,
+    hard_max: int = 2400,
+    overlap: int = 150,
+    headings: bool = True,
 ) -> list[Chunk]:
-    """Chunk `text` into pieces of roughly `target` characters (at most ~`hard_max`)."""
+    """Chunk `text` into pieces of roughly `target` characters (at most ~`hard_max`).
+
+    With `headings` off, `#` lines are ordinary text (source code, YAML, shell).
+    """
     if not text or not text.strip():
         return []
     chunks: list[Chunk] = []
@@ -67,7 +75,7 @@ def chunk_text(
         for line in pieces:
             if _FENCE.match(line):
                 in_fence = not in_fence
-            m = None if in_fence else _HEADING.match(line)
+            m = _HEADING.match(line) if headings and not in_fence else None
             if m:
                 if size >= target // 3:  # a heading starts a new chunk
                     flush(keep_overlap=False)
